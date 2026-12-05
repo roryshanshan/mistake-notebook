@@ -109,6 +109,21 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** 把 getUserMedia 的失败原因转成电脑端用户能照着操作的提示 */
+function describeCameraError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return '浏览器没有摄像头权限：请点地址栏左侧的图标允许使用摄像头（Mac 还需在「系统设置 → 隐私与安全性 → 摄像头」中勾选该浏览器），然后再点「拍照录题」。';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return '没有检测到摄像头，可以点「选择图片」上传，或用截图后 Ctrl+V / ⌘+V 粘贴。';
+  }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return '摄像头正被其他程序占用（如会议软件），关闭后再点「拍照录题」。';
+  }
+  return '无法打开摄像头，可以点「选择图片」上传，或截图后 Ctrl+V / ⌘+V 粘贴。';
+}
+
 export const UploadModal: React.FC<UploadModalProps> = ({
   open,
   hasApiKey,
@@ -221,7 +236,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
     const tryPlay = () => {
       video.play().catch(() => {
-        setCameraError('浏览器阻止了实时画面播放，请点击下方「改用系统相机」。');
+        setCameraError(`浏览器阻止了实时画面播放，请点击下方「${isMobile ? '改用系统相机' : '改为选择图片'}」。`);
       });
     };
 
@@ -240,6 +255,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const startWebCamera = async () => {
     setCameraError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
+      // 电脑上 capture 属性无效，打开的只是文件选择框，所以直接提示原因
+      if (!isMobile) {
+        setCameraError(
+          window.isSecureContext
+            ? '当前浏览器不支持网页摄像头，请换用 Chrome / Edge / Safari，或点「选择图片」上传。'
+            : '摄像头只能在 https 网址下使用，请用 https 地址打开本页。'
+        );
+        return;
+      }
       mobileCameraInputRef.current?.click();
       return;
     }
@@ -254,9 +278,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       });
       streamRef.current = stream;
       setCameraOpen(true);
-    } catch {
-      setCameraError('无法打开网页摄像头，已为你切换系统相机/相册。');
-      mobileCameraInputRef.current?.click();
+    } catch (err) {
+      if (isMobile) {
+        setCameraError('无法打开网页摄像头，已为你切换系统相机/相册。');
+        mobileCameraInputRef.current?.click();
+        return;
+      }
+      setCameraError(describeCameraError(err));
     }
   };
 
@@ -271,7 +299,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const capturePhoto = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) {
-      setCameraError('摄像头画面尚未就绪，可稍等 1 秒重试或点击「改用系统相机」。');
+      setCameraError('摄像头画面尚未就绪，请稍等 1 秒再拍。');
       return;
     }
     const canvas = document.createElement('canvas');
@@ -398,6 +426,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 muted
                 className="max-h-72 w-full object-contain"
               />
+              {cameraError && (
+                <p className="bg-slate-900 px-4 pt-2 text-center text-xs text-amber-400">{cameraError}</p>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-2.5 bg-slate-900 px-4 py-3">
                 <button
                   type="button"
@@ -411,11 +442,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   type="button"
                   onClick={() => {
                     stopCamera();
-                    mobileCameraInputRef.current?.click();
+                    (isMobile ? mobileCameraInputRef : fileInputRef).current?.click();
                   }}
                   className="rounded-full bg-slate-700 px-4 py-2 text-xs text-slate-100 hover:bg-slate-600"
                 >
-                  改用系统相机
+                  {isMobile ? '改用系统相机' : '改为选择图片'}
                 </button>
                 <button
                   type="button"
