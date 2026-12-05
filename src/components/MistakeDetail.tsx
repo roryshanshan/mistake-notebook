@@ -393,9 +393,11 @@ export const MistakeDetail: React.FC<MistakeDetailProps> = ({
               >
                 <div className="space-y-2 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-emerald-900">{prob.title}</span>
+                    <span className="text-sm font-bold text-emerald-900">
+                      <MathText inline text={prob.title} />
+                    </span>
                     <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
-                      防坑提示：{prob.trapNote}
+                      防坑提示：<MathText inline text={prob.trapNote} />
                     </span>
                   </div>
                   <MathText text={prob.question} className="text-sm text-slate-800" />
@@ -424,10 +426,10 @@ export const MistakeDetail: React.FC<MistakeDetailProps> = ({
 
                 {isOpen && (
                   <div className="space-y-2 border-t border-emerald-100 bg-white p-4 text-sm">
-                    <div className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-emerald-700">
                       <CheckCircle2 className="h-4 w-4" />
                       参考答案：
-                      <MathText text={prob.answer} className="inline text-emerald-900" />
+                      <MathText inline text={prob.answer} className="text-emerald-900" />
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3 text-slate-700">
                       <MathText text={prob.solution} />

@@ -4,6 +4,7 @@ import katex from 'katex';
 interface MathTextProps {
   text: string;
   className?: string;
+  inline?: boolean;
 }
 
 function renderInlineFormatting(segment: string, keyPrefix: string): React.ReactNode[] {
@@ -31,13 +32,17 @@ function renderInlineFormatting(segment: string, keyPrefix: string): React.React
 }
 
 function renderMathLine(line: string, lineIdx: number): React.ReactNode {
-  const tokenRegex = /(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\\])+\$)/g;
+  const tokenRegex =
+    /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:\\.|[^$\\])+\$)/g;
   const parts = line.split(tokenRegex);
 
   return (
     <React.Fragment key={`line-${lineIdx}`}>
       {parts.map((part, idx) => {
-        if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
+        if (
+          (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) ||
+          (part.startsWith('\\[') && part.endsWith('\\]') && part.length > 4)
+        ) {
           const expr = part.slice(2, -2).trim();
           try {
             const html = katex.renderToString(expr, { displayMode: true, throwOnError: false });
@@ -46,8 +51,11 @@ function renderMathLine(line: string, lineIdx: number): React.ReactNode {
             return <span key={`dm-${lineIdx}-${idx}`}>{part}</span>;
           }
         }
-        if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
-          const expr = part.slice(1, -1).trim();
+        if (
+          (part.startsWith('$') && part.endsWith('$') && part.length > 2) ||
+          (part.startsWith('\\(') && part.endsWith('\\)') && part.length > 4)
+        ) {
+          const expr = part.startsWith('$') ? part.slice(1, -1).trim() : part.slice(2, -2).trim();
           try {
             const html = katex.renderToString(expr, { displayMode: false, throwOnError: false });
             return (
@@ -61,14 +69,21 @@ function renderMathLine(line: string, lineIdx: number): React.ReactNode {
             return <span key={`im-${lineIdx}-${idx}`}>{part}</span>;
           }
         }
-        return <React.Fragment key={`tx-${lineIdx}-${idx}`}>{renderInlineFormatting(part, `${lineIdx}-${idx}`)}</React.Fragment>;
+        return (
+          <React.Fragment key={`tx-${lineIdx}-${idx}`}>
+            {renderInlineFormatting(part, `${lineIdx}-${idx}`)}
+          </React.Fragment>
+        );
       })}
     </React.Fragment>
   );
 }
 
-export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
+export const MathText: React.FC<MathTextProps> = ({ text, className = '', inline = false }) => {
   if (!text) return null;
+  if (inline) {
+    return <span className={className}>{renderMathLine(text, 0)}</span>;
+  }
   const lines = text.split('\n');
   return (
     <div className={`space-y-1.5 leading-relaxed ${className}`}>
