@@ -1,16 +1,21 @@
 # syntax=docker/dockerfile:1
 
-# ---------- 构建前端 ----------
-FROM node:22-slim AS build
+# ---------- 编译环境（better-sqlite3 无匹配预编译包时需从源码编译） ----------
+FROM node:22-slim AS toolchain
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+
+# ---------- 构建前端 ----------
+FROM toolchain AS build
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
 # ---------- 仅安装运行时依赖 ----------
-FROM node:22-slim AS deps
-WORKDIR /app
+FROM toolchain AS deps
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
