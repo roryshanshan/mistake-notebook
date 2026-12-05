@@ -1,0 +1,10 @@
+{
+  "name": "错题智析 · 学生智能错题本",
+  "short_name": "错题智析",
+  "description": "跨平台拍照录题与AI五维错题解析系统",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb",
+  "icons": []
+}
