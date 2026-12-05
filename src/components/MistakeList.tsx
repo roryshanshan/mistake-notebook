@@ -6,7 +6,10 @@ import { MathText } from './MathText';
 
 interface MistakeListProps {
   items: MistakeRecord[];
+  total: number;
   loading: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
   selectedSubject: string;
   selectedMastery: string;
   searchQuery: string;
@@ -30,7 +33,10 @@ function masteryBadgeClass(status: MasteryStatus): string {
 
 export const MistakeList: React.FC<MistakeListProps> = ({
   items,
+  total,
   loading,
+  loadingMore,
+  onLoadMore,
   selectedSubject,
   selectedMastery,
   searchQuery,
@@ -197,6 +203,24 @@ export const MistakeList: React.FC<MistakeListProps> = ({
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {!loading && items.length > 0 && (
+        <div className="flex flex-col items-center gap-2 py-2 text-xs text-slate-500">
+          <span>
+            已显示 {items.length} / {total} 道
+          </span>
+          {items.length < total && (
+            <button
+              type="button"
+              onClick={onLoadMore}
+              disabled={loadingMore}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {loadingMore ? '加载中…' : '加载更多'}
+            </button>
+          )}
         </div>
       )}
     </div>

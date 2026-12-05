@@ -7,18 +7,12 @@ import type {
   Subject,
 } from './types';
 import { SUBJECTS } from './types';
+import { analyzeMistakeWithAI, testAIConnection, userFacingAIError } from '../server/ai.ts';
+import type { AIConfig } from '../server/types.ts';
 
 const DB_NAME = 'mistake-notebook-db';
 const DB_VERSION = 1;
 const STORE_MISTAKES = 'mistakes';
-const AI_CONFIG_KEY = 'mistake-notebook-ai-config-v1';
-
-interface StoredAIConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  providerName?: string;
-}
 
 function createSeedRecords(): MistakeRecord[] {
   const now = new Date();
@@ -431,87 +425,6 @@ function fileToCompressedDataUrl(file: File): Promise<string> {
   });
 }
 
-const FIXED_BASE_URL = 'https://zero.cat/v1';
-const FIXED_MODEL = 'gpt-6.1-sol';
-const FIXED_PROVIDER = 'ZeroCat (gpt-6.1-sol)';
-
-function loadLocalAIConfig(): StoredAIConfig {
-  const fallback: StoredAIConfig = {
-    baseUrl: FIXED_BASE_URL,
-    apiKey: '',
-    model: FIXED_MODEL,
-    providerName: FIXED_PROVIDER,
-  };
-  try {
-    const raw = localStorage.getItem(AI_CONFIG_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<StoredAIConfig>;
-    return {
-      baseUrl: FIXED_BASE_URL,
-      apiKey: parsed.apiKey ?? '',
-      model: FIXED_MODEL,
-      providerName: FIXED_PROVIDER,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function toPublicConfig(cfg: StoredAIConfig): PublicAIConfig {
-  const k = cfg.apiKey || '';
-  return {
-    baseUrl: cfg.baseUrl,
-    model: cfg.model,
-    providerName: cfg.providerName,
-    hasApiKey: k.length > 0,
-    apiKeyPreview: k.length > 8 ? `${k.slice(0, 4)}••••${k.slice(-4)}` : k ? '••••••••' : '',
-  };
-}
-
-const SYSTEM_PROMPT = `你是一位经验丰富的中国中小学/高中全科金牌辅导老师，擅长从学生上传的错题照片或文字中，精准诊断错因、提炼考点、指出命题陷阱，并编写举一反三的同类变式题。
-请严格只输出一个合法 JSON 对象，结构如下：
-{
-  "subject": "数学|物理|化学|英语|语文|生物|历史|地理|政治|其他",
-  "grade": "如：初三 / 高一",
-  "questionText": "完整题干（公式用 LaTeX $...$）",
-  "studentAnswer": "学生错误作答",
-  "correctAnswer": "最终正确答案",
-  "analysis": {
-    "whyWrong": { "errorType": "错因标签", "diagnosis": "详细错因诊断", "wrongStep": "出错卡点", "correctApproach": "分步正解" },
-    "knowledgePoint": { "primary": "核心知识点", "chapter": "所属章节", "difficulty": 3, "coreSummary": "考点浓缩" },
-    "relatedKnowledgePoints": [{ "name": "同类知识点", "relation": "易混对比|前置基础|高频综合|拓展延伸", "difference": "联系或区别" }],
-    "pitfalls": { "summary": "核心坑点总结", "traps": ["坑点1", "坑点2"], "avoidanceTip": "避坑口诀" },
-    "similarProblems": [{ "title": "变式题 1", "question": "题目", "trapNote": "防坑提示", "answer": "答案", "solution": "解析" }],
-    "realExamProblems": [{ "source": "2024 某地真题改编", "difficulty": "基础|中等|拔高", "question": "真题题干", "answer": "标准答案", "solution": "规范解析" }]
-  }
-}
-要求：realExamProblems 必须严格输出 3 道按「基础」「中等」「拔高」梯度递增的同类真题。`;
-
-function extractJson(raw: string): Record<string, unknown> {
-  const fenced = raw.trim().match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : raw.trim();
-  const s = candidate.indexOf('{');
-  const e = candidate.lastIndexOf('}');
-  if (s === -1 || e === -1 || e <= s) throw new Error('AI 返回内容未包含合法 JSON');
-  return JSON.parse(candidate.slice(s, e + 1));
-}
-
-function extractResponsesText(data: Record<string, unknown>): string {
-  if (typeof data.output_text === 'string' && data.output_text.trim()) return data.output_text;
-  const output = Array.isArray(data.output) ? data.output : [];
-  const chunks: string[] = [];
-  for (const item of output) {
-    const obj = item as Record<string, unknown>;
-    if (obj.type === 'message' && Array.isArray(obj.content)) {
-      for (const c of obj.content) {
-        const co = c as Record<string, unknown>;
-        if (typeof co.text === 'string') chunks.push(co.text);
-      }
-    }
-  }
-  return chunks.join('\n').trim();
-}
-
 function buildDemoAnalysis(
   subject: Subject,
   grade: string,
@@ -523,8 +436,8 @@ function buildDemoAnalysis(
     whyWrong: {
       errorType: '隐含条件遗漏 / 思路偏差',
       diagnosis: hasImage
-        ? '（演示模式）已保存你上传的错题照片！点击右上角「AI 设置」填入 OpenAI / 通义千问 Qwen-VL / Gemini 等 API Key 后，点击「重新 AI 解析」即可自动识图解题。'
-        : '（演示模式）当前未配置 AI 密钥，展示标准五维解析模板。配置密钥后即可针对本题精准诊断。',
+        ? '（演示模式）已保存你上传的错题照片！在线演示版只展示示例解析，部署服务端版本后即可自动识图解题。'
+        : '（演示模式）展示标准五维解析模板。部署服务端版本后即可针对本题精准诊断。',
       wrongStep: studentAnswer ? `你的作答「${studentAnswer}」中关键限定条件未完整校验。` : '关键边界条件未校验。',
       correctApproach:
         '第一步：圈画题干关键词与隐含限制条件。\n第二步：按核心定理分步列式推导。\n第三步：求出结果后代回原条件检验。',
@@ -555,232 +468,78 @@ function buildDemoAnalysis(
     similarProblems: [
       {
         title: '变式题 1 · 边界条件巩固',
-        question: questionText || '请配置 AI 密钥后自动生成紧扣原题的专属变式题。',
+        question: questionText || '部署服务端版本后由 AI 自动生成紧扣原题的专属变式题。',
         trapNote: '注意先列出全部隐含限制条件再求解。',
-        answer: '配置 AI 密钥后自动生成精准答案',
-        solution: '在右上角「AI 设置」填入支持视觉识别的 API Key 后，点击「重新 AI 解析」即可生成专属同类变式题与详解。',
+        answer: '部署服务端版本后由 AI 自动生成精准答案',
+        solution: '部署服务端版本并由管理员配置 AI 服务后，点击「重新 AI 解析」即可生成专属同类变式题与详解。',
       },
     ],
   };
 }
 
-async function runBrowserAI(params: {
+// 静态版（GitHub Pages）：构建时注入 VITE_AI_API_KEY 则在浏览器里直连 AI；
+// 注意密钥会出现在前端代码中，只适合自用/小范围使用。未注入时退回示例解析。
+const AI_KEY = import.meta.env.VITE_AI_API_KEY?.trim() || '';
+const AI_CONFIG: AIConfig = {
+  baseUrl: import.meta.env.VITE_AI_BASE_URL || 'https://zero.cat/v1',
+  apiKey: AI_KEY,
+  model: import.meta.env.VITE_AI_MODEL || 'gpt-6.1-sol',
+  providerName: 'ZeroCat',
+  timeoutMs: 180_000,
+  maxRetries: 1,
+  stream: true,
+};
+
+const DEMO_NOTICE = '当前为在线演示版，仅生成示例解析。部署时配置 AI 密钥后即可使用真实 AI 识图解题。';
+
+async function runAnalysis(params: {
   imageDataUrl: string | null;
   questionText: string;
   studentAnswer: string;
   subject: Subject;
   grade: string;
-}): Promise<{
-  subject: Subject;
-  grade: string;
+}) {
+  if (!AI_KEY) return runDemoAnalysis(params);
+  try {
+    return await analyzeMistakeWithAI(
+      {
+        imageDataUrl: params.imageDataUrl,
+        questionText: params.questionText,
+        studentAnswer: params.studentAnswer,
+        subjectHint: params.subject,
+        gradeHint: params.grade,
+      },
+      AI_CONFIG
+    );
+  } catch (err) {
+    throw new Error(userFacingAIError(err));
+  }
+}
+
+function runDemoAnalysis(params: {
+  imageDataUrl: string | null;
   questionText: string;
   studentAnswer: string;
-  correctAnswer: string;
-  analysis: MistakeAnalysis;
-  analysisSource: 'ai' | 'demo';
-  notice?: string;
-}> {
-  const cfg = loadLocalAIConfig();
-  if (!cfg.apiKey) {
-    return {
-      subject: params.subject,
-      grade: params.grade,
-      questionText:
-        params.questionText ||
-        (params.imageDataUrl
-          ? '【已上传错题照片】当前为演示模式，在右上角「AI 设置」配置密钥后点击「重新 AI 解析」即可真正识图解题。'
-          : '（未填写题干）'),
-      studentAnswer: params.studentAnswer || '未填写',
-      correctAnswer: '配置 AI 密钥后自动生成精准答案',
-      analysis: buildDemoAnalysis(
-        params.subject,
-        params.grade,
-        params.questionText,
-        params.studentAnswer,
-        Boolean(params.imageDataUrl)
-      ),
-      analysisSource: 'demo',
-      notice: '未配置 AI API Key，已使用演示模式保存。配置密钥后可点击「重新 AI 解析」。',
-    };
-  }
-
-  const prompt = [
-    '请帮学生分析这道错题，严格输出 JSON。',
-    `学科提示：${params.subject}`,
-    `年级提示：${params.grade}`,
-    params.questionText ? `题干：${params.questionText}` : '',
-    params.studentAnswer ? `学生错答：${params.studentAnswer}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const base = cfg.baseUrl.replace(/\/+$/, '');
-  const useResponses = base.toLowerCase().includes('xingchiapi.com');
-
-  let text = '';
-  if (useResponses) {
-    const content: Array<Record<string, unknown>> = [{ type: 'input_text', text: prompt }];
-    if (params.imageDataUrl) {
-      content.push({ type: 'input_image', image_url: params.imageDataUrl });
-    }
-    const resp = await fetch(`${base}/responses`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({
-        model: cfg.model,
-        instructions: SYSTEM_PROMPT,
-        input: [{ role: 'user', content }],
-      }),
-    });
-    if (!resp.ok) {
-      const err = await resp.text().catch(() => '');
-      throw new Error(`AI 接口调用失败 (${resp.status}): ${err.slice(0, 260)}`);
-    }
-    text = extractResponsesText((await resp.json()) as Record<string, unknown>);
-  } else {
-    const userContent: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }];
-    if (params.imageDataUrl) {
-      userContent.push({ type: 'image_url', image_url: { url: params.imageDataUrl } });
-    }
-    let resp: Response;
-    try {
-      resp = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-        body: JSON.stringify({
-          model: cfg.model,
-          temperature: 0.3,
-          stream: true,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: userContent },
-          ],
-        }),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/load failed|failed to fetch|networkerror|network request failed/i.test(msg)) {
-        throw new Error('直连 AI 接口网络中断（可能是手机信号波动或接口超时），请检查网络后重试');
-      }
-      throw err;
-    }
-    if (!resp.ok) {
-      const err = await resp.text().catch(() => '');
-      throw new Error(`AI 接口调用失败 (${resp.status}): ${err.slice(0, 260)}`);
-    }
-
-    const contentType = resp.headers.get('content-type') || '';
-    if (contentType.includes('text/event-stream') && resp.body) {
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      const chunks: string[] = [];
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-              };
-              const piece =
-                parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? '';
-              if (piece) chunks.push(piece);
-            } catch {
-              // ignore partial/keep-alive frames
-            }
-          }
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/load failed|network/i.test(msg) && chunks.length === 0) {
-          throw new Error('AI 解析响应中途断开，请稍后重试');
-        }
-        if (chunks.length === 0) throw err;
-      }
-      text = chunks.join('');
-    } else {
-      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      text = data?.choices?.[0]?.message?.content || '';
-    }
-  }
-
-  const raw = extractJson(text);
-  const hitSubject = SUBJECTS.find((s) => String(raw.subject || '').includes(s)) || params.subject;
-  const a = (raw.analysis as Record<string, unknown>) || {};
-  const ww = (a.whyWrong as Record<string, unknown>) || {};
-  const kp = (a.knowledgePoint as Record<string, unknown>) || {};
-  const pf = (a.pitfalls as Record<string, unknown>) || {};
-
+  subject: Subject;
+  grade: string;
+}) {
   return {
-    subject: hitSubject,
-    grade: String(raw.grade || params.grade),
-    questionText: String(raw.questionText || params.questionText || '（图片题目）'),
-    studentAnswer: String(raw.studentAnswer || params.studentAnswer || '未填写'),
-    correctAnswer: String(raw.correctAnswer || '见解析'),
-    analysisSource: 'ai',
-    analysis: {
-      whyWrong: {
-        errorType: String(ww.errorType || '思路/审题偏差'),
-        diagnosis: String(ww.diagnosis || ''),
-        wrongStep: String(ww.wrongStep || ''),
-        correctApproach: String(ww.correctApproach || ''),
-      },
-      knowledgePoint: {
-        primary: String(kp.primary || '核心知识点'),
-        chapter: String(kp.chapter || `${params.grade}${hitSubject}`),
-        difficulty: Math.min(5, Math.max(1, Number(kp.difficulty) || 3)),
-        coreSummary: String(kp.coreSummary || ''),
-      },
-      relatedKnowledgePoints: Array.isArray(a.relatedKnowledgePoints)
-        ? a.relatedKnowledgePoints.map((r: unknown) => {
-            const o = (r as Record<string, unknown>) || {};
-            return {
-              name: String(o.name || ''),
-              relation: String(o.relation || '易混对比'),
-              difference: String(o.difference || ''),
-            };
-          })
-        : [],
-      pitfalls: {
-        summary: String(pf.summary || ''),
-        traps: Array.isArray(pf.traps) ? pf.traps.map(String) : [],
-        avoidanceTip: String(pf.avoidanceTip || ''),
-      },
-      similarProblems: Array.isArray(a.similarProblems)
-        ? a.similarProblems.map((p: unknown, idx: number) => {
-            const o = (p as Record<string, unknown>) || {};
-            return {
-              title: String(o.title || `变式题 ${idx + 1}`),
-              question: String(o.question || ''),
-              trapNote: String(o.trapNote || ''),
-              answer: String(o.answer || ''),
-              solution: String(o.solution || ''),
-            };
-          })
-        : [],
-      realExamProblems: Array.isArray(a.realExamProblems)
-        ? a.realExamProblems.slice(0, 3).map((p: unknown, idx: number) => {
-            const o = (p as Record<string, unknown>) || {};
-            const fallbackDiff = idx === 0 ? '基础' : idx === 1 ? '中等' : '拔高';
-            return {
-              source: String(o.source || `同类真题演练 ${idx + 1}`),
-              difficulty: String(o.difficulty || fallbackDiff),
-              question: String(o.question || ''),
-              answer: String(o.answer || ''),
-              solution: String(o.solution || ''),
-            };
-          })
-        : [],
-    },
+    subject: params.subject,
+    grade: params.grade,
+    questionText:
+      params.questionText ||
+      (params.imageDataUrl ? '【已上传错题照片】演示版不会识别图片内容，部署服务端版本后可真正识图解题。' : '（未填写题干）'),
+    studentAnswer: params.studentAnswer || '未填写',
+    correctAnswer: '部署服务端版本后由 AI 自动生成精准答案',
+    analysis: buildDemoAnalysis(
+      params.subject,
+      params.grade,
+      params.questionText,
+      params.studentAnswer,
+      Boolean(params.imageDataUrl)
+    ),
+    analysisSource: 'demo' as const,
+    notice: DEMO_NOTICE,
   };
 }
 
@@ -828,7 +587,7 @@ export const localEngine = {
     notes?: string;
   }): Promise<{ record: MistakeRecord; notice?: string }> {
     const imageDataUrl = form.image ? await fileToCompressedDataUrl(form.image) : null;
-    const res = await runBrowserAI({
+    const res = await runAnalysis({
       imageDataUrl,
       questionText: form.questionText || '',
       studentAnswer: form.studentAnswer || '',
@@ -861,7 +620,7 @@ export const localEngine = {
     const all = await getAllMistakesFromDB();
     const existing = all.find((m) => m.id === id);
     if (!existing) throw new Error('未找到该错题');
-    const res = await runBrowserAI({
+    const res = await runAnalysis({
       imageDataUrl: existing.imageUrl,
       questionText: existing.questionText,
       studentAnswer: existing.studentAnswer,
@@ -967,58 +726,23 @@ export const localEngine = {
     URL.revokeObjectURL(url);
   },
 
-  async fetchAIConfig(): Promise<PublicAIConfig> {
-    return toPublicConfig(loadLocalAIConfig());
-  },
-
-  async saveAIConfig(payload: {
-    baseUrl: string;
-    apiKey?: string;
-    clearApiKey?: boolean;
-    model: string;
-    providerName?: string;
-  }): Promise<PublicAIConfig> {
-    const cur = loadLocalAIConfig();
-    const next: StoredAIConfig = {
-      baseUrl: FIXED_BASE_URL,
-      model: FIXED_MODEL,
-      providerName: FIXED_PROVIDER,
-      apiKey: payload.clearApiKey ? '' : payload.apiKey ? payload.apiKey.trim() : cur.apiKey,
-    };
-    localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(next));
-    return toPublicConfig(next);
-  },
-
-  async testAIConfig(payload: {
-    baseUrl: string;
-    apiKey?: string;
-    model: string;
-  }): Promise<{ ok: boolean; message: string }> {
-    const cur = loadLocalAIConfig();
-    const key = payload.apiKey || cur.apiKey;
-    if (!key) return { ok: false, message: '请先填写 API Key' };
-    const base = payload.baseUrl.replace(/\/+$/, '');
-    const useResponses = base.toLowerCase().includes('xingchiapi.com');
-    try {
-      const resp = await fetch(`${base}/${useResponses ? 'responses' : 'chat/completions'}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify(
-          useResponses
-            ? { model: payload.model, input: '回复 OK' }
-            : { model: payload.model, max_tokens: 16, messages: [{ role: 'user', content: '回复 OK' }] }
-        ),
-      });
-      if (!resp.ok) {
-        const err = await resp.text().catch(() => '');
-        return { ok: false, message: `连接失败 (${resp.status}): ${err.slice(0, 180)}` };
-      }
-      return { ok: true, message: `连接成功！模型 ${payload.model} 响应正常。` };
-    } catch (err) {
-      return {
-        ok: false,
-        message: `浏览器直连失败（可能该接口未开启 CORS 或网络不通）：${err instanceof Error ? err.message : String(err)}`,
-      };
+  async importBackup(items: MistakeRecord[], mode: 'merge' | 'replace'): Promise<{ imported: number }> {
+    if (mode === 'replace') {
+      for (const m of await getAllMistakesFromDB()) await deleteMistakeFromDB(m.id);
     }
+    for (const m of items) await putMistakeToDB(m);
+    return { imported: items.length };
+  },
+
+  async fetchAIConfig(): Promise<PublicAIConfig> {
+    if (AI_KEY) {
+      return { model: AI_CONFIG.model, providerName: AI_CONFIG.providerName, hasApiKey: true, usage: { calls: 0, dailyCap: 0 } };
+    }
+    return { model: '演示模式', providerName: '在线演示版', hasApiKey: false, usage: { calls: 0, dailyCap: 0 } };
+  },
+
+  async testAIConfig(): Promise<{ ok: boolean; message: string }> {
+    if (!AI_KEY) return { ok: false, message: '在线演示版未配置 AI 密钥，只能生成示例解析。' };
+    return testAIConnection(AI_CONFIG);
   },
 };

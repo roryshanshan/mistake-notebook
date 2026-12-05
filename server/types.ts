@@ -79,13 +79,17 @@ export interface AIConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  fallbackModel?: string;
   providerName?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  /** chat/completions 使用流式响应（浏览器直连时开启） */
+  stream?: boolean;
 }
 
 export interface PublicAIConfig {
-  baseUrl: string;
   model: string;
   providerName?: string;
   hasApiKey: boolean;
-  apiKeyPreview: string;
+  usage: { calls: number; dailyCap: number };
 }

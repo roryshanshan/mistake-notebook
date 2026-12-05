@@ -3,10 +3,23 @@ import type { MasteryStatus, MistakeRecord, PublicAIConfig, StatsData, Subject }
 
 export const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string
+  ) {
+    super(message);
+  }
+}
+
+/** 会话失效时通知 App 切回登录页 */
+export const UNAUTHORIZED_EVENT = 'mn:unauthorized';
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, { credentials: 'same-origin', ...init });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/load failed|failed to fetch|networkerror|network request failed/i.test(msg)) {
@@ -15,14 +28,37 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw err;
   }
   if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && data.code === 'UNAUTHORIZED') {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
+    throw new ApiError(data.error || `请求失败 (${res.status})`, res.status, data.code);
   }
   return res.json() as Promise<T>;
 }
 
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+export async function fetchAuthStatus(): Promise<{ authEnabled: boolean; authenticated: boolean }> {
+  if (IS_STATIC_MODE) return { authEnabled: false, authenticated: true };
+  return request('/api/auth/status');
+}
+
+export async function login(code: string): Promise<void> {
+  await request('/api/auth/login', jsonInit('POST', { code }));
+}
+
+export async function logout(): Promise<void> {
+  if (IS_STATIC_MODE) return;
+  await request('/api/auth/logout', { method: 'POST' });
+}
+
 async function pollAnalyzeJob(jobId: string): Promise<{ record: MistakeRecord; notice?: string }> {
-  const maxAttempts = 90; // ~3 minutes max
+  const maxAttempts = 150; // 最长约 5 分钟（含服务端超时重试）
   let consecutiveNetErrors = 0;
 
   for (let i = 0; i < maxAttempts; i++) {
@@ -57,12 +93,20 @@ export async function fetchMistakes(params?: {
   subject?: string;
   mastery?: string;
   q?: string;
+  limit?: number;
+  offset?: number;
 }): Promise<{ items: MistakeRecord[]; total: number }> {
-  if (IS_STATIC_MODE) return localEngine.fetchMistakes(params);
+  if (IS_STATIC_MODE) {
+    const all = await localEngine.fetchMistakes(params);
+    const offset = params?.offset ?? 0;
+    return { items: all.items.slice(offset, offset + (params?.limit ?? all.items.length)), total: all.total };
+  }
   const sp = new URLSearchParams();
   if (params?.subject && params.subject !== '全部') sp.set('subject', params.subject);
   if (params?.mastery && params.mastery !== 'all') sp.set('mastery', params.mastery);
   if (params?.q) sp.set('q', params.q);
+  if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.offset) sp.set('offset', String(params.offset));
   const qs = sp.toString();
   return request(`/api/mistakes${qs ? `?${qs}` : ''}`);
 }
@@ -114,11 +158,7 @@ export async function updateMistake(
   patch: Partial<MistakeRecord> & { incrementReview?: boolean }
 ): Promise<MistakeRecord> {
   if (IS_STATIC_MODE) return localEngine.updateMistake(id, patch);
-  return request(`/api/mistakes/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
+  return request(`/api/mistakes/${id}`, jsonInit('PATCH', patch));
 }
 
 export async function deleteMistake(id: string): Promise<{ ok: boolean }> {
@@ -139,37 +179,28 @@ export async function exportBackup(): Promise<void> {
   window.location.href = '/api/export';
 }
 
+/** 从备份文件恢复。兼容 v1（{ items } 或数组）与 v2 导出格式 */
+export async function importBackup(file: File, mode: 'merge' | 'replace'): Promise<{ imported: number }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch {
+    throw new Error('备份文件不是有效的 JSON');
+  }
+  const items = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
+  if (!Array.isArray(items)) throw new Error('备份文件中没有找到错题数据');
+  if (IS_STATIC_MODE) return localEngine.importBackup(items as MistakeRecord[], mode);
+  return request('/api/import', jsonInit('POST', { items, mode }));
+}
+
 export async function fetchAIConfig(): Promise<PublicAIConfig> {
   if (IS_STATIC_MODE) return localEngine.fetchAIConfig();
   return request('/api/settings/ai');
 }
 
-export async function saveAIConfig(payload: {
-  baseUrl: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  model: string;
-  providerName?: string;
-}): Promise<PublicAIConfig> {
-  if (IS_STATIC_MODE) return localEngine.saveAIConfig(payload);
-  return request('/api/settings/ai', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function testAIConfig(payload: {
-  baseUrl: string;
-  apiKey?: string;
-  model: string;
-}): Promise<{ ok: boolean; message: string }> {
-  if (IS_STATIC_MODE) return localEngine.testAIConfig(payload);
-  return request('/api/settings/ai/test', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+export async function testAIConfig(): Promise<{ ok: boolean; message: string; latencyMs?: number }> {
+  if (IS_STATIC_MODE) return localEngine.testAIConfig();
+  return request('/api/settings/ai/test', { method: 'POST' });
 }
 
 export function masteryLabel(status: MasteryStatus): string {

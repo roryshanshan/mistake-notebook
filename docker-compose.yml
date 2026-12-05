@@ -1,0 +1,22 @@
+services:
+  app:
+    build: .
+    image: mistake-notebook:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /app/data
+      # 容器内看到的来源是 Docker 网关，需信任前面一层反向代理才能按真实 IP 限流
+      TRUST_PROXY: "1"
+    ports:
+      # 默认只监听本机，由 Nginx / Caddy 反向代理并提供 HTTPS
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./data:/app/data
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
