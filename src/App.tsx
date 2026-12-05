@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   deleteMistake,
+  exportBackup,
   fetchAIConfig,
   fetchMistakes,
   fetchStats,
@@ -180,14 +181,15 @@ export const App: React.FC = () => {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2">
-            <a
-              href="/api/export"
+            <button
+              type="button"
+              onClick={() => exportBackup()}
               title="导出 JSON 备份"
               className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 sm:inline-flex"
             >
               <Download className="h-3.5 w-3.5" />
               备份
-            </a>
+            </button>
 
             <button
               type="button"
