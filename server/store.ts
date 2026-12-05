@@ -318,37 +318,46 @@ export function deleteMistake(id: string): boolean {
   return true;
 }
 
+const FIXED_BASE_URL = 'https://zero.cat/v1';
+const FIXED_MODEL = 'gpt-6.1-sol';
+const FIXED_PROVIDER = 'ZeroCat (gpt-6.1-sol)';
+
 export function loadAIConfig(): AIConfig {
   ensureDirs();
-  const envFallback: AIConfig = {
-    baseUrl: process.env.AI_BASE_URL || 'https://xingchiapi.com/v1',
-    apiKey: process.env.OPENAI_API_KEY || process.env.AI_API_KEY || '',
-    model: process.env.AI_MODEL || 'gpt-6.1-sol',
-    providerName: process.env.AI_PROVIDER_NAME || 'Xingchi API (gpt-6.1-sol)',
-  };
+  const envKey = process.env.OPENAI_API_KEY1 || process.env.OPENAI_API_KEY || '';
   if (!fs.existsSync(CONFIG_FILE)) {
-    return envFallback;
+    return {
+      baseUrl: FIXED_BASE_URL,
+      apiKey: envKey,
+      model: FIXED_MODEL,
+      providerName: FIXED_PROVIDER,
+    };
   }
   try {
     const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8')) as Partial<AIConfig>;
     return {
-      baseUrl: saved.baseUrl || envFallback.baseUrl,
-      apiKey: saved.apiKey ?? envFallback.apiKey,
-      model: saved.model || envFallback.model,
-      providerName: saved.providerName || envFallback.providerName,
+      baseUrl: FIXED_BASE_URL,
+      apiKey: envKey || saved.apiKey || '',
+      model: FIXED_MODEL,
+      providerName: FIXED_PROVIDER,
     };
   } catch {
-    return envFallback;
+    return {
+      baseUrl: FIXED_BASE_URL,
+      apiKey: envKey,
+      model: FIXED_MODEL,
+      providerName: FIXED_PROVIDER,
+    };
   }
 }
 
 export function saveAIConfig(config: Partial<AIConfig>): AIConfig {
   const current = loadAIConfig();
   const next: AIConfig = {
-    baseUrl: (config.baseUrl ?? current.baseUrl).trim().replace(/\/+$/, ''),
+    baseUrl: FIXED_BASE_URL,
     apiKey: config.apiKey !== undefined ? config.apiKey.trim() : current.apiKey,
-    model: (config.model ?? current.model).trim(),
-    providerName: config.providerName ?? current.providerName,
+    model: FIXED_MODEL,
+    providerName: FIXED_PROVIDER,
   };
   atomicWriteJson(CONFIG_FILE, next);
   return next;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, Settings, Sparkles, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, Lock, Settings, Sparkles, X, XCircle } from 'lucide-react';
 import { saveAIConfig, testAIConfig } from '../api';
 import type { PublicAIConfig } from '../types';
 
@@ -10,38 +10,9 @@ interface SettingsModalProps {
   onSaved: (cfg: PublicAIConfig) => void;
 }
 
-const PRESETS = [
-  {
-    name: 'Xingchi API (gpt-6.1-sol)',
-    baseUrl: 'https://xingchiapi.com/v1',
-    model: 'gpt-6.1-sol',
-  },
-  {
-    name: 'OpenAI (GPT-4o)',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o',
-  },
-  {
-    name: '通义千问 (Qwen-VL)',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model: 'qwen-vl-max-latest',
-  },
-  {
-    name: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-2.5-flash',
-  },
-  {
-    name: '智谱 (GLM-4V)',
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4v-plus',
-  },
-  {
-    name: '本地 Ollama',
-    baseUrl: 'http://localhost:11434/v1',
-    model: 'llama3.2-vision',
-  },
-];
+const FIXED_BASE_URL = 'https://zero.cat/v1';
+const FIXED_MODEL = 'gpt-6.1-sol';
+const FIXED_PROVIDER = 'ZeroCat (gpt-6.1-sol)';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -49,25 +20,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const [providerName, setProviderName] = useState(
-    config?.providerName || 'Xingchi API (gpt-6.1-sol)'
-  );
-  const [baseUrl, setBaseUrl] = useState(config?.baseUrl || 'https://xingchiapi.com/v1');
-  const [model, setModel] = useState(config?.model || 'gpt-6.1-sol');
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
-    if (open && config) {
-      setProviderName(config.providerName || 'Xingchi API (gpt-6.1-sol)');
-      setBaseUrl(config.baseUrl || 'https://xingchiapi.com/v1');
-      setModel(config.model || 'gpt-6.1-sol');
+    if (open) {
       setApiKey('');
       setTestResult(null);
     }
-  }, [open, config]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -76,9 +39,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSaving(true);
     try {
       const saved = await saveAIConfig({
-        providerName,
-        baseUrl: baseUrl.trim(),
-        model: model.trim(),
+        providerName: FIXED_PROVIDER,
+        baseUrl: FIXED_BASE_URL,
+        model: FIXED_MODEL,
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
       onSaved(saved);
@@ -92,14 +55,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSaving(true);
     try {
       const saved = await saveAIConfig({
-        providerName,
-        baseUrl: baseUrl.trim(),
-        model: model.trim(),
+        providerName: FIXED_PROVIDER,
+        baseUrl: FIXED_BASE_URL,
+        model: FIXED_MODEL,
         clearApiKey: true,
       });
       setApiKey('');
       onSaved(saved);
-      setTestResult({ ok: true, message: '已清除 API Key，切回演示模式。' });
+      setTestResult({ ok: true, message: '已清除本地保存的 API Key。' });
     } finally {
       setSaving(false);
     }
@@ -110,8 +73,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTestResult(null);
     try {
       const res = await testAIConfig({
-        baseUrl: baseUrl.trim(),
-        model: model.trim(),
+        baseUrl: FIXED_BASE_URL,
+        model: FIXED_MODEL,
         apiKey: apiKey.trim() || undefined,
       });
       setTestResult(res);
@@ -127,15 +90,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white">
               <Settings className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">AI 视觉模型设置</h2>
-              <p className="text-xs text-slate-500">支持任意 OpenAI 兼容的多模态视觉接口</p>
+              <h2 className="text-base font-bold text-slate-900">AI 模型配置</h2>
+              <p className="text-xs text-slate-500">已固定使用 gpt-6.1-sol</p>
             </div>
           </div>
           <button
@@ -148,64 +111,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-4 p-5">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-600">快捷预设</label>
-            <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  onClick={() => {
-                    setProviderName(p.name);
-                    setBaseUrl(p.baseUrl);
-                    setModel(p.model);
-                  }}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                    baseUrl === p.baseUrl
-                      ? 'border-blue-500 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {p.name}
-                </button>
-              ))}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">固定接口</span>
+              <span className="inline-flex items-center gap-1 font-mono font-medium text-slate-800">
+                <Lock className="h-3 w-3 text-slate-400" />
+                {FIXED_BASE_URL}
+              </span>
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              API Base URL（OpenAI 兼容地址）
-            </label>
-            <input
-              type="url"
-              required
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.openai.com/v1"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              视觉模型名称（需支持图片识别）
-            </label>
-            <input
-              type="text"
-              required
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="gpt-4o / qwen-vl-max-latest / gemini-2.5-flash"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
-            />
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">固定模型</span>
+              <span className="rounded-md bg-blue-100 px-2 py-0.5 font-mono font-semibold text-blue-700">
+                {FIXED_MODEL}
+              </span>
+            </div>
           </div>
 
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label className="text-xs font-medium text-slate-600">API Key</label>
               {config?.hasApiKey && (
-                <span className="text-[11px] text-emerald-600">
-                  已配置 ({config.apiKeyPreview})
+                <span className="text-[11px] font-medium text-emerald-600">
+                  已生效 ({config.apiKeyPreview})
                 </span>
               )}
             </div>
@@ -215,8 +142,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(e) => setApiKey(e.target.value)}
               placeholder={
                 config?.hasApiKey
-                  ? '留空保持当前密钥不变，或输入新密钥覆盖'
-                  : '填入你的 API Key（本地 Ollama 可填 ollama）'
+                  ? '密钥已生效，无需重复填写（如需替换可在此输入）'
+                  : '请输入 API Key（仅保存在当前浏览器本地）'
               }
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
             />
@@ -247,7 +174,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 disabled={testing}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
               >
-                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {testing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
                 测试连通性
               </button>
               {config?.hasApiKey && (
@@ -256,7 +187,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={handleClearKey}
                   className="rounded-xl px-2.5 py-2 text-xs text-rose-600 hover:bg-rose-50"
                 >
-                  清除密钥
+                  清除本地密钥
                 </button>
               )}
             </div>
@@ -267,14 +198,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
               >
-                取消
+                关闭
               </button>
               <button
                 type="submit"
                 disabled={saving}
                 className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
-                {saving ? '保存中...' : '保存配置'}
+                {saving ? '保存中...' : '保存'}
               </button>
             </div>
           </div>

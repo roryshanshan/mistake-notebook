@@ -333,22 +333,26 @@ function fileToCompressedDataUrl(file: File): Promise<string> {
   });
 }
 
+const FIXED_BASE_URL = 'https://zero.cat/v1';
+const FIXED_MODEL = 'gpt-6.1-sol';
+const FIXED_PROVIDER = 'ZeroCat (gpt-6.1-sol)';
+
 function loadLocalAIConfig(): StoredAIConfig {
   const fallback: StoredAIConfig = {
-    baseUrl: 'https://xingchiapi.com/v1',
+    baseUrl: FIXED_BASE_URL,
     apiKey: '',
-    model: 'gpt-6.1-sol',
-    providerName: 'Xingchi API (gpt-6.1-sol)',
+    model: FIXED_MODEL,
+    providerName: FIXED_PROVIDER,
   };
   try {
     const raw = localStorage.getItem(AI_CONFIG_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<StoredAIConfig>;
     return {
-      baseUrl: parsed.baseUrl || fallback.baseUrl,
+      baseUrl: FIXED_BASE_URL,
       apiKey: parsed.apiKey ?? '',
-      model: parsed.model || fallback.model,
-      providerName: parsed.providerName || fallback.providerName,
+      model: FIXED_MODEL,
+      providerName: FIXED_PROVIDER,
     };
   } catch {
     return fallback;
@@ -812,9 +816,9 @@ export const localEngine = {
   }): Promise<PublicAIConfig> {
     const cur = loadLocalAIConfig();
     const next: StoredAIConfig = {
-      baseUrl: payload.baseUrl.trim().replace(/\/+$/, ''),
-      model: payload.model.trim(),
-      providerName: payload.providerName ?? cur.providerName,
+      baseUrl: FIXED_BASE_URL,
+      model: FIXED_MODEL,
+      providerName: FIXED_PROVIDER,
       apiKey: payload.clearApiKey ? '' : payload.apiKey ? payload.apiKey.trim() : cur.apiKey,
     };
     localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(next));
