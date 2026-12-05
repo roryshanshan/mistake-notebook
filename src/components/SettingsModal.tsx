@@ -106,7 +106,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, config, onCl
           <div className="flex items-start gap-2 rounded-xl bg-blue-50 px-3.5 py-2.5 text-xs text-blue-800">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              为保护密钥安全，AI 密钥只保存在服务器上，不会发送到浏览器。如需更换，请管理员修改服务器的 AI_API_KEY 环境变量后重启服务。
+              {IS_STATIC_MODE
+                ? 'GitHub Pages 版：AI 密钥在部署时通过仓库 Secret（AI_API_KEY）注入。如需更换，修改该 Secret 后重新运行部署即可。'
+                : '为保护密钥安全，AI 密钥只保存在服务器上，不会发送到浏览器。如需更换，请管理员修改服务器的 AI_API_KEY 环境变量后重启服务。'}
             </span>
           </div>
 

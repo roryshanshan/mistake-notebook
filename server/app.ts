@@ -12,8 +12,14 @@ import type { AppConfig } from './config.ts';
 import type { AppDb } from './db.ts';
 import { clearSessionCookie, isAuthenticated, requireAuth, setSessionCookie, verifyAccessCode } from './auth.ts';
 import { createLimiters, Semaphore } from './limits.ts';
-import { InvalidImageError, processUpload, uploadPathFromUrl } from './images.ts';
-import { AIError, analyzeMistakeWithAI, testAIConnection, type AnalyzeInput, type AnalyzeOutput } from './ai.ts';
+import { InvalidImageError, processUpload, readImageAsDataUrl, uploadPathFromUrl } from './images.ts';
+import {
+  analyzeMistakeWithAI,
+  testAIConnection,
+  userFacingAIError,
+  type AnalyzeInput,
+  type AnalyzeOutput,
+} from './ai.ts';
 import type { AIConfig, MasteryStatus, MistakeRecord, PublicAIConfig, Subject } from './types.ts';
 
 const SUBJECTS = ['数学', '物理', '化学', '英语', '语文', '生物', '历史', '地理', '政治', '其他'] as const;
@@ -94,18 +100,6 @@ const ImportBody = z.object({
 
 function newId(prefix: string) {
   return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-}
-
-/** 把上游 AI 错误转换为可以展示给用户的中文提示，避免泄露上游原始报文 */
-export function userFacingAIError(err: unknown): string {
-  if (err instanceof AIError) {
-    if (err.status === 401 || err.status === 403) return 'AI 服务鉴权失败，请联系管理员检查密钥';
-    if (err.status === 429) return 'AI 服务当前繁忙，请稍后重试';
-    if (err.status && err.status >= 500) return 'AI 服务暂时不可用，请稍后重试';
-    if (err.status === 400) return 'AI 无法处理该题目，请换一张更清晰的图片或补充文字后重试';
-    return err.message.split(':')[0];
-  }
-  return '分析错题失败，请稍后重试';
 }
 
 export interface AppDeps {
@@ -320,8 +314,7 @@ export function createApp({ config, db, logger, analyze = analyzeMistakeWithAI }
       res,
       async () => {
         const result = await runAnalysis({
-          imagePath: image?.fullPath ?? null,
-          imageMimeType: image?.mimeType ?? null,
+          imageDataUrl: await readImageAsDataUrl(image?.fullPath ?? null),
           questionText: body.questionText,
           studentAnswer: body.studentAnswer,
           subjectHint: body.subject as Subject | undefined,
@@ -362,7 +355,7 @@ export function createApp({ config, db, logger, analyze = analyzeMistakeWithAI }
 
     await respondWithJob(req, res, async () => {
       const result = await runAnalysis({
-        imagePath: uploadPathFromUrl(existing.imageUrl, config.uploadsDir),
+        imageDataUrl: await readImageAsDataUrl(uploadPathFromUrl(existing.imageUrl, config.uploadsDir)),
         questionText: existing.questionText,
         studentAnswer: existing.studentAnswer,
         subjectHint: existing.subject,

@@ -1,10 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
+// 本模块不依赖 Node 内置模块：服务端与 GitHub Pages 静态版（浏览器直连）共用
 import type { AIConfig, MistakeAnalysis, Subject } from './types.ts';
 
 export interface AnalyzeInput {
-  imagePath?: string | null;
-  imageMimeType?: string | null;
+  /** data:image/...;base64,... */
+  imageDataUrl?: string | null;
   questionText?: string;
   studentAnswer?: string;
   subjectHint?: Subject;
@@ -186,7 +185,7 @@ export function normalizeAnalysis(raw: Record<string, unknown>, input: AnalyzeIn
 function buildDemoAnalysis(input: AnalyzeInput, notice?: string): AnalyzeOutput {
   const subject = input.subjectHint || '数学';
   const grade = input.gradeHint || '中学';
-  const hasImage = Boolean(input.imagePath);
+  const hasImage = Boolean(input.imageDataUrl);
   const questionText =
     input.questionText?.trim() ||
     (hasImage
@@ -402,7 +401,12 @@ async function postJson(
   config: AIConfig,
   endpoint: string,
   body: unknown,
-  opts: { timeoutMs?: number; retries?: number; signal?: AbortSignal } = {}
+  opts: {
+    timeoutMs?: number;
+    retries?: number;
+    signal?: AbortSignal;
+    readBody?: (resp: Response) => Promise<Record<string, unknown>>;
+  } = {}
 ): Promise<Record<string, unknown>> {
   const retries = opts.retries ?? config.maxRetries ?? 0;
   const timeoutMs = opts.timeoutMs ?? config.timeoutMs ?? 120_000;
@@ -431,7 +435,7 @@ async function postJson(
         if (lastErr.retryable && attempt < retries) continue;
         throw lastErr;
       }
-      return (await resp.json()) as Record<string, unknown>;
+      return opts.readBody ? await opts.readBody(resp) : ((await resp.json()) as Record<string, unknown>);
     } catch (err) {
       if (err instanceof AIError) throw err;
       if (opts.signal?.aborted) throw new AIError('AI 解析已取消');
@@ -471,6 +475,45 @@ function extractResponsesText(data: Record<string, unknown>): string {
     }
   }
   return chunks.join('\n').trim();
+}
+
+/**
+ * 读取 chat/completions 的 SSE 流式响应，拼成与非流式相同的结构。
+ * 浏览器直连时使用流式：手机网络下长时间无数据的连接容易被中断（Load failed）。
+ */
+async function readChatStream(resp: Response): Promise<Record<string, unknown>> {
+  if (!(resp.headers.get('content-type') || '').includes('text/event-stream') || !resp.body) {
+    return (await resp.json()) as Record<string, unknown>;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let content = '';
+  let usage: unknown;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+          usage?: unknown;
+        };
+        content += parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? '';
+        if (parsed.usage) usage = parsed.usage;
+      } catch {
+        // 忽略不完整帧 / keep-alive
+      }
+    }
+  }
+  return { choices: [{ message: { content } }], usage };
 }
 
 function readUsage(data: Record<string, unknown>): AIUsage {
@@ -514,15 +557,21 @@ async function callChatApi(
     userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
   }
   try {
-    const data = await postJson(config, '/chat/completions', {
-      model,
-      temperature: 0.3,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userContent },
-      ],
-    });
+    const data = await postJson(
+      config,
+      '/chat/completions',
+      {
+        model,
+        temperature: 0.3,
+        response_format: { type: 'json_object' },
+        ...(config.stream ? { stream: true } : {}),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+      },
+      config.stream ? { readBody: readChatStream } : {}
+    );
     const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
     const text = choices?.[0]?.message?.content;
     if (!text) throw new AIError('AI 返回内容为空', undefined, true);
@@ -546,6 +595,18 @@ function callModel(config: AIConfig, model: string, textPrompt: string, imageDat
     : callChatApi(config, model, SYSTEM_PROMPT, textPrompt, imageDataUrl);
 }
 
+/** 把上游 AI 错误转换为可以展示给用户的中文提示，避免泄露上游原始报文 */
+export function userFacingAIError(err: unknown): string {
+  if (err instanceof AIError) {
+    if (err.status === 401 || err.status === 403) return 'AI 服务鉴权失败，请联系管理员检查密钥';
+    if (err.status === 429) return 'AI 服务当前繁忙，请稍后重试';
+    if (err.status && err.status >= 500) return 'AI 服务暂时不可用，请稍后重试';
+    if (err.status === 400) return 'AI 无法处理该题目，请换一张更清晰的图片或补充文字后重试';
+    return err.message.split(':')[0];
+  }
+  return '分析错题失败，请稍后重试';
+}
+
 export async function analyzeMistakeWithAI(
   input: AnalyzeInput,
   config: AIConfig,
@@ -567,15 +628,7 @@ export async function analyzeMistakeWithAI(
   ].filter(Boolean);
   const textPrompt = textParts.join('\n');
 
-  let imageDataUrl: string | null = null;
-  if (input.imagePath && fs.existsSync(input.imagePath)) {
-    const ext = path.extname(input.imagePath).toLowerCase().replace('.', '');
-    const mime =
-      input.imageMimeType ||
-      (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg');
-    const base64 = (await fs.promises.readFile(input.imagePath)).toString('base64');
-    imageDataUrl = `data:${mime};base64,${base64}`;
-  }
+  const imageDataUrl = input.imageDataUrl ?? null;
 
   // 主模型失败（含输出非法 JSON）时重试一次，仍失败则切换备用模型
   const models = [config.model, config.model, config.fallbackModel].filter(Boolean) as string[];

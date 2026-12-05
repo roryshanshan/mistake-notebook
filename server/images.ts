@@ -46,3 +46,14 @@ export function uploadPathFromUrl(imageUrl: string | null | undefined, uploadsDi
   if (!imageUrl || !imageUrl.startsWith('/uploads/')) return null;
   return path.join(uploadsDir, path.basename(imageUrl));
 }
+
+/** 读取已保存的上传图片为 data URL（上传时已统一转为 JPEG）；文件不存在返回 null */
+export async function readImageAsDataUrl(filePath: string | null): Promise<string | null> {
+  if (!filePath) return null;
+  try {
+    const buf = await fs.promises.readFile(filePath);
+    return `data:image/jpeg;base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}

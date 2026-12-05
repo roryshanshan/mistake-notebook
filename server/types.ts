@@ -83,6 +83,8 @@ export interface AIConfig {
   providerName?: string;
   timeoutMs?: number;
   maxRetries?: number;
+  /** chat/completions 使用流式响应（浏览器直连时开启） */
+  stream?: boolean;
 }
 
 export interface PublicAIConfig {

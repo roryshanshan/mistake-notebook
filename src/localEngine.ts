@@ -7,6 +7,8 @@ import type {
   Subject,
 } from './types';
 import { SUBJECTS } from './types';
+import { analyzeMistakeWithAI, testAIConnection, userFacingAIError } from '../server/ai.ts';
+import type { AIConfig } from '../server/types.ts';
 
 const DB_NAME = 'mistake-notebook-db';
 const DB_VERSION = 1;
@@ -475,9 +477,44 @@ function buildDemoAnalysis(
   };
 }
 
-// 静态演示版（GitHub Pages）不在浏览器里调用 AI：密钥绝不下发到前端。
-// 真实 AI 解析请使用服务端部署版本。
-const DEMO_NOTICE = '当前为在线演示版，仅生成示例解析。部署服务端版本后即可使用真实 AI 识图解题。';
+// 静态版（GitHub Pages）：构建时注入 VITE_AI_API_KEY 则在浏览器里直连 AI；
+// 注意密钥会出现在前端代码中，只适合自用/小范围使用。未注入时退回示例解析。
+const AI_KEY = import.meta.env.VITE_AI_API_KEY?.trim() || '';
+const AI_CONFIG: AIConfig = {
+  baseUrl: import.meta.env.VITE_AI_BASE_URL || 'https://zero.cat/v1',
+  apiKey: AI_KEY,
+  model: import.meta.env.VITE_AI_MODEL || 'gpt-6.1-sol',
+  providerName: 'ZeroCat',
+  timeoutMs: 180_000,
+  maxRetries: 1,
+  stream: true,
+};
+
+const DEMO_NOTICE = '当前为在线演示版，仅生成示例解析。部署时配置 AI 密钥后即可使用真实 AI 识图解题。';
+
+async function runAnalysis(params: {
+  imageDataUrl: string | null;
+  questionText: string;
+  studentAnswer: string;
+  subject: Subject;
+  grade: string;
+}) {
+  if (!AI_KEY) return runDemoAnalysis(params);
+  try {
+    return await analyzeMistakeWithAI(
+      {
+        imageDataUrl: params.imageDataUrl,
+        questionText: params.questionText,
+        studentAnswer: params.studentAnswer,
+        subjectHint: params.subject,
+        gradeHint: params.grade,
+      },
+      AI_CONFIG
+    );
+  } catch (err) {
+    throw new Error(userFacingAIError(err));
+  }
+}
 
 function runDemoAnalysis(params: {
   imageDataUrl: string | null;
@@ -550,7 +587,7 @@ export const localEngine = {
     notes?: string;
   }): Promise<{ record: MistakeRecord; notice?: string }> {
     const imageDataUrl = form.image ? await fileToCompressedDataUrl(form.image) : null;
-    const res = runDemoAnalysis({
+    const res = await runAnalysis({
       imageDataUrl,
       questionText: form.questionText || '',
       studentAnswer: form.studentAnswer || '',
@@ -583,7 +620,7 @@ export const localEngine = {
     const all = await getAllMistakesFromDB();
     const existing = all.find((m) => m.id === id);
     if (!existing) throw new Error('未找到该错题');
-    const res = runDemoAnalysis({
+    const res = await runAnalysis({
       imageDataUrl: existing.imageUrl,
       questionText: existing.questionText,
       studentAnswer: existing.studentAnswer,
@@ -698,10 +735,14 @@ export const localEngine = {
   },
 
   async fetchAIConfig(): Promise<PublicAIConfig> {
+    if (AI_KEY) {
+      return { model: AI_CONFIG.model, providerName: AI_CONFIG.providerName, hasApiKey: true, usage: { calls: 0, dailyCap: 0 } };
+    }
     return { model: '演示模式', providerName: '在线演示版', hasApiKey: false, usage: { calls: 0, dailyCap: 0 } };
   },
 
   async testAIConfig(): Promise<{ ok: boolean; message: string }> {
-    return { ok: false, message: '在线演示版不连接 AI 服务，请使用服务端部署版本。' };
+    if (!AI_KEY) return { ok: false, message: '在线演示版未配置 AI 密钥，只能生成示例解析。' };
+    return testAIConnection(AI_CONFIG);
   },
 };
