@@ -23,11 +23,11 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Build static site for GitHub Pages
+      - name: Build static demo for GitHub Pages
         env:
           VITE_STATIC_MODE: "true"
           VITE_BASE_PATH: "/${{ github.event.repository.name }}/"

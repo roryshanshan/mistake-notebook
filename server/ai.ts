@@ -103,7 +103,7 @@ const SYSTEM_PROMPT = `你是一位经验丰富的中国中小学/高中全科�
 4. 所有数学、物理、化学公式统一使用标准 LaTeX 语法（$...$）。
 5. 语言亲切、直击要害，方便学生直接复习记忆。`;
 
-function extractJsonObject(raw: string): Record<string, unknown> {
+export function extractJsonObject(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
@@ -115,7 +115,7 @@ function extractJsonObject(raw: string): Record<string, unknown> {
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
-function normalizeAnalysis(raw: Record<string, unknown>, input: AnalyzeInput): AnalyzeOutput {
+export function normalizeAnalysis(raw: Record<string, unknown>, input: AnalyzeInput): AnalyzeOutput {
   const a = (raw.analysis as Record<string, unknown>) || {};
   const ww = (a.whyWrong as Record<string, unknown>) || {};
   const kp = (a.knowledgePoint as Record<string, unknown>) || {};
@@ -190,7 +190,7 @@ function buildDemoAnalysis(input: AnalyzeInput, notice?: string): AnalyzeOutput 
   const questionText =
     input.questionText?.trim() ||
     (hasImage
-      ? `【已上传错题照片】当前处于演示模式，尚未配置真实视觉模型 API Key。点击右上角「AI 设置」填入 OpenAI / 通义千问 Qwen-VL / Gemini 等密钥后，将自动识别照片中的手写与印刷题目并生成精准解析。`
+      ? `【已上传错题照片】当前处于演示模式，服务器尚未配置 AI 密钥。管理员配置 AI_API_KEY 后，将自动识别照片中的手写与印刷题目并生成精准解析。`
       : '请提供题目照片或文字题干。');
 
   const studentAnswer = input.studentAnswer?.trim() || '未填写作答过程（演示模式按典型错因展示）';
@@ -323,7 +323,7 @@ function buildDemoAnalysis(input: AnalyzeInput, notice?: string): AnalyzeOutput 
       whyWrong: {
         errorType: '隐含条件遗漏 / 分类讨论不全',
         diagnosis:
-          '（演示模式分析）你已成功上传错题！当前尚未配置视觉 AI API Key，因此系统为你展示了完整的五维错题解析模板。前往右上角「AI 设置」填入通义千问 Qwen-VL / GPT-4o / Gemini 等任意 OpenAI 兼容接口后，点击「重新 AI 解析」即可真正读图解题。',
+          '（演示模式分析）你已成功上传错题！服务器尚未配置 AI 密钥，因此系统为你展示了完整的五维错题解析模板。管理员配置 AI_API_KEY 后，点击「重新 AI 解析」即可真正读图解题。',
         wrongStep: '常见失分在于漏掉定义域/分母不为 0/参数分类讨论，或在移项变号时出现符号错误。',
         correctApproach:
           '第一步：圈出题干中的限制条件（定义域、整数解、非零系数等）。\n第二步：写出标准定理或公式，按逻辑分步推导。\n第三步：求出结果后代回原条件检验，剔除增根或不符合题意的解。',
@@ -376,6 +376,83 @@ function buildDemoAnalysis(input: AnalyzeInput, notice?: string): AnalyzeOutput 
   };
 }
 
+export interface AIUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
+export class AIError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly retryable = false
+  ) {
+    super(message);
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function isRetryableStatus(status: number) {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
+/** 带超时与指数退避重试的 POST 请求，返回解析后的 JSON */
+async function postJson(
+  config: AIConfig,
+  endpoint: string,
+  body: unknown,
+  opts: { timeoutMs?: number; retries?: number; signal?: AbortSignal } = {}
+): Promise<Record<string, unknown>> {
+  const retries = opts.retries ?? config.maxRetries ?? 0;
+  const timeoutMs = opts.timeoutMs ?? config.timeoutMs ?? 120_000;
+  let lastErr: AIError | null = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt > 0) await sleep(Math.min(1000 * 2 ** (attempt - 1), 8000) + Math.random() * 300);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const onAbort = () => ctrl.abort();
+    opts.signal?.addEventListener('abort', onAbort);
+    try {
+      const resp = await fetch(`${config.baseUrl.replace(/\/+$/, '')}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        lastErr = new AIError(
+          `AI 接口调用失败 (${resp.status}): ${errText.slice(0, 300)}`,
+          resp.status,
+          isRetryableStatus(resp.status)
+        );
+        if (lastErr.retryable && attempt < retries) continue;
+        throw lastErr;
+      }
+      return (await resp.json()) as Record<string, unknown>;
+    } catch (err) {
+      if (err instanceof AIError) throw err;
+      if (opts.signal?.aborted) throw new AIError('AI 解析已取消');
+      const timedOut = ctrl.signal.aborted;
+      lastErr = new AIError(
+        timedOut
+          ? `AI 响应超时（超过 ${Math.round(timeoutMs / 1000)} 秒）`
+          : `AI 服务网络异常：${err instanceof Error ? err.message : String(err)}`,
+        undefined,
+        true
+      );
+      if (attempt < retries) continue;
+      throw lastErr;
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+  throw lastErr ?? new AIError('AI 接口调用失败');
+}
+
 function extractResponsesText(data: Record<string, unknown>): string {
   if (typeof data.output_text === 'string' && data.output_text.trim()) {
     return data.output_text;
@@ -396,53 +473,88 @@ function extractResponsesText(data: Record<string, unknown>): string {
   return chunks.join('\n').trim();
 }
 
-function shouldPreferResponsesApi(baseUrl: string): boolean {
-  return baseUrl.toLowerCase().includes('xingchiapi.com');
+function readUsage(data: Record<string, unknown>): AIUsage {
+  const u = (data.usage as Record<string, unknown>) || {};
+  return {
+    promptTokens: Number(u.prompt_tokens ?? u.input_tokens ?? 0) || 0,
+    completionTokens: Number(u.completion_tokens ?? u.output_tokens ?? 0) || 0,
+  };
 }
 
 async function callResponsesApi(
   config: AIConfig,
+  model: string,
   systemPrompt: string,
   textPrompt: string,
   imageDataUrl?: string | null
-): Promise<string> {
+): Promise<{ text: string; usage: AIUsage }> {
   const content: Array<Record<string, unknown>> = [{ type: 'input_text', text: textPrompt }];
   if (imageDataUrl) {
     content.push({ type: 'input_image', image_url: imageDataUrl });
   }
-  const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/responses`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      instructions: systemPrompt,
-      input: [{ role: 'user', content }],
-    }),
+  const data = await postJson(config, '/responses', {
+    model,
+    instructions: systemPrompt,
+    input: [{ role: 'user', content }],
   });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`AI Responses 接口调用失败 (${resp.status}): ${errText.slice(0, 300)}`);
-  }
-  const data = (await resp.json()) as Record<string, unknown>;
   const text = extractResponsesText(data);
-  if (!text) {
-    throw new Error('AI Responses 返回内容为空');
+  if (!text) throw new AIError('AI Responses 返回内容为空', undefined, true);
+  return { text, usage: readUsage(data) };
+}
+
+async function callChatApi(
+  config: AIConfig,
+  model: string,
+  systemPrompt: string,
+  textPrompt: string,
+  imageDataUrl?: string | null
+): Promise<{ text: string; usage: AIUsage }> {
+  const userContent: Array<Record<string, unknown>> = [{ type: 'text', text: textPrompt }];
+  if (imageDataUrl) {
+    userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
   }
-  return text;
+  try {
+    const data = await postJson(config, '/chat/completions', {
+      model,
+      temperature: 0.3,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+    });
+    const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+    const text = choices?.[0]?.message?.content;
+    if (!text) throw new AIError('AI 返回内容为空', undefined, true);
+    return { text, usage: readUsage(data) };
+  } catch (err) {
+    // 部分网关只开放 Responses API
+    if (err instanceof AIError && /chat_completions_disabled|\/responses/.test(err.message)) {
+      return callResponsesApi(config, model, systemPrompt, textPrompt, imageDataUrl);
+    }
+    throw err;
+  }
+}
+
+function shouldPreferResponsesApi(baseUrl: string): boolean {
+  return baseUrl.toLowerCase().includes('xingchiapi.com');
+}
+
+function callModel(config: AIConfig, model: string, textPrompt: string, imageDataUrl: string | null) {
+  return shouldPreferResponsesApi(config.baseUrl)
+    ? callResponsesApi(config, model, SYSTEM_PROMPT, textPrompt, imageDataUrl)
+    : callChatApi(config, model, SYSTEM_PROMPT, textPrompt, imageDataUrl);
 }
 
 export async function analyzeMistakeWithAI(
   input: AnalyzeInput,
-  config: AIConfig
+  config: AIConfig,
+  onUsage?: (u: AIUsage) => void
 ): Promise<AnalyzeOutput> {
   if (!config.apiKey) {
     return buildDemoAnalysis(
       input,
-      '未配置 AI API Key，已使用演示模式生成结构化示例。配置密钥后可点击「重新 AI 解析」获得真实读图解析。'
+      '服务器尚未配置 AI 密钥（AI_API_KEY），当前为演示模式示例解析。管理员配置后点击「重新 AI 解析」即可获得真实读图解析。'
     );
   }
 
@@ -460,131 +572,52 @@ export async function analyzeMistakeWithAI(
     const ext = path.extname(input.imagePath).toLowerCase().replace('.', '');
     const mime =
       input.imageMimeType ||
-      (ext === 'png'
-        ? 'image/png'
-        : ext === 'webp'
-          ? 'image/webp'
-          : ext === 'gif'
-            ? 'image/gif'
-            : 'image/jpeg');
-    const base64 = fs.readFileSync(input.imagePath).toString('base64');
+      (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg');
+    const base64 = (await fs.promises.readFile(input.imagePath)).toString('base64');
     imageDataUrl = `data:${mime};base64,${base64}`;
   }
 
-  let content: string;
-  if (shouldPreferResponsesApi(config.baseUrl)) {
-    content = await callResponsesApi(config, SYSTEM_PROMPT, textPrompt, imageDataUrl);
-  } else {
-    const userContent: Array<Record<string, unknown>> = [{ type: 'text', text: textPrompt }];
-    if (imageDataUrl) {
-      userContent.push({
-        type: 'image_url',
-        image_url: { url: imageDataUrl },
-      });
-    }
-
-    const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userContent },
-        ],
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      if (errText.includes('chat_completions_disabled') || errText.includes('/responses')) {
-        content = await callResponsesApi(config, SYSTEM_PROMPT, textPrompt, imageDataUrl);
-      } else {
-        throw new Error(`AI 接口调用失败 (${resp.status}): ${errText.slice(0, 300)}`);
-      }
-    } else {
-      const data = (await resp.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const chatContent = data?.choices?.[0]?.message?.content;
-      if (!chatContent) {
-        throw new Error('AI 返回内容为空');
-      }
-      content = chatContent;
+  // 主模型失败（含输出非法 JSON）时重试一次，仍失败则切换备用模型
+  const models = [config.model, config.model, config.fallbackModel].filter(Boolean) as string[];
+  let lastErr: unknown = null;
+  for (const model of models) {
+    try {
+      const { text, usage } = await callModel(config, model, textPrompt, imageDataUrl);
+      onUsage?.(usage);
+      return normalizeAnalysis(extractJsonObject(text), input);
+    } catch (err) {
+      lastErr = err;
+      // 鉴权/参数错误换模型也没用，直接失败
+      if (err instanceof AIError && err.status && [400, 401, 403].includes(err.status)) break;
     }
   }
-
-  const parsed = extractJsonObject(content);
-  return normalizeAnalysis(parsed, input);
+  if (lastErr instanceof SyntaxError || (lastErr instanceof Error && lastErr.message.includes('JSON'))) {
+    throw new AIError('AI 返回的解析格式异常，请稍后重试');
+  }
+  throw lastErr instanceof Error ? lastErr : new AIError('AI 解析失败，请稍后重试');
 }
 
-export async function testAIConnection(config: AIConfig): Promise<{ ok: boolean; message: string }> {
+export async function testAIConnection(config: AIConfig): Promise<{ ok: boolean; message: string; latencyMs?: number }> {
   if (!config.apiKey) {
-    return { ok: false, message: '请先填写 API Key' };
+    return { ok: false, message: '服务器未配置 AI_API_KEY' };
   }
-  const base = config.baseUrl.replace(/\/+$/, '');
+  const started = Date.now();
   try {
-    if (shouldPreferResponsesApi(base)) {
-      const resp = await fetch(`${base}/responses`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: config.model,
-          input: '回复 OK',
-        }),
-      });
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        return { ok: false, message: `连接失败 (${resp.status}): ${errText.slice(0, 200)}` };
-      }
-      return { ok: true, message: `连接成功！模型 ${config.model}（Responses API）响应正常。` };
+    if (shouldPreferResponsesApi(config.baseUrl)) {
+      await postJson(config, '/responses', { model: config.model, input: '回复 OK' }, { timeoutMs: 30_000, retries: 0 });
+    } else {
+      await postJson(
+        config,
+        '/chat/completions',
+        { model: config.model, max_tokens: 16, messages: [{ role: 'user', content: '回复 OK' }] },
+        { timeoutMs: 30_000, retries: 0 }
+      );
     }
-
-    const resp = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: config.model,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: '回复 OK' }],
-      }),
-    });
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      if (errText.includes('chat_completions_disabled') || errText.includes('/responses')) {
-        const r2 = await fetch(`${base}/responses`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${config.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: config.model,
-            input: '回复 OK',
-          }),
-        });
-        if (r2.ok) {
-          return { ok: true, message: `连接成功！模型 ${config.model}（Responses API）响应正常。` };
-        }
-      }
-      return { ok: false, message: `连接失败 (${resp.status}): ${errText.slice(0, 180)}` };
-    }
-    return { ok: true, message: `连接成功！模型 ${config.model} 响应正常。` };
+    const latencyMs = Date.now() - started;
+    return { ok: true, message: `连接成功！模型 ${config.model} 响应正常（${latencyMs} ms）。`, latencyMs };
   } catch (err) {
-    return {
-      ok: false,
-      message: `网络请求失败：${err instanceof Error ? err.message : String(err)}`,
-    };
+    // 不把上游原始报错（可能含账户信息）完整透出给前端
+    const status = err instanceof AIError && err.status ? ` (${err.status})` : '';
+    return { ok: false, message: `连接失败${status}，请检查服务器 AI 配置或稍后重试` };
   }
 }

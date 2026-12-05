@@ -167,14 +167,14 @@ export const MistakeDetail: React.FC<MistakeDetailProps> = ({
       {record.analysisSource === 'demo' && (
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
           <span>
-            当前为<strong>演示模式</strong>解析结果。配置自己的视觉 AI 密钥后，点击「重新 AI 解析」即可获得真实读图解题。
+            当前为<strong>演示模式</strong>解析结果。AI 服务接入后，点击「重新 AI 解析」即可获得真实读图解题。
           </span>
           <button
             type="button"
             onClick={onOpenSettings}
             className="rounded-lg bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"
           >
-            配置 AI 密钥
+            查看 AI 状态
           </button>
         </div>
       )}

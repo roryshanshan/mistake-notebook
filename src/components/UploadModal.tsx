@@ -376,14 +376,14 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {!hasApiKey && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
               <span>
-                当前未配置视觉 AI 密钥，上传后将以<strong>演示模式</strong>生成解析模板。
+                AI 服务尚未接入，上传后将以<strong>演示模式</strong>生成解析模板。
               </span>
               <button
                 type="button"
                 onClick={onOpenSettings}
                 className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"
               >
-                去配置 AI
+                查看状态
               </button>
             </div>
           )}

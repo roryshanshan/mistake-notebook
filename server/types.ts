@@ -79,13 +79,15 @@ export interface AIConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  fallbackModel?: string;
   providerName?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
 }
 
 export interface PublicAIConfig {
-  baseUrl: string;
   model: string;
   providerName?: string;
   hasApiKey: boolean;
-  apiKeyPreview: string;
+  usage: { calls: number; dailyCap: number };
 }

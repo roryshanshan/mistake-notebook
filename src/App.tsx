@@ -6,16 +6,24 @@ import {
   Download,
   GraduationCap,
   Layers,
+  LogOut,
   Settings,
   X,
 } from 'lucide-react';
 import {
   deleteMistake,
-  exportBackup,
   fetchAIConfig,
+  fetchAuthStatus,
   fetchMistakes,
   fetchStats,
+  IS_STATIC_MODE,
+  logout,
+  UNAUTHORIZED_EVENT,
 } from './api';
+import { BackupModal } from './components/BackupModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LegalModal, type LegalDoc } from './components/LegalModal';
+import { LoginPage } from './components/LoginPage';
 import { AnalyticsView } from './components/AnalyticsView';
 import { MistakeDetail } from './components/MistakeDetail';
 import { MistakeList } from './components/MistakeList';
@@ -25,11 +33,56 @@ import { UploadModal } from './components/UploadModal';
 import type { MistakeRecord, PublicAIConfig, StatsData } from './types';
 
 type Tab = 'list' | 'review' | 'analytics';
+type AuthState = 'checking' | 'login' | 'ready';
+
+const PAGE_SIZE = 30;
 
 export const App: React.FC = () => {
+  const [auth, setAuth] = useState<AuthState>('checking');
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
+
+  useEffect(() => {
+    fetchAuthStatus()
+      .then((s) => {
+        setAuthEnabled(s.authEnabled);
+        setAuth(s.authenticated ? 'ready' : 'login');
+      })
+      .catch(() => setAuth('ready')); // 网络异常时进入主界面，由具体请求展示错误
+    const onUnauthorized = () => setAuth('login');
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      {auth === 'checking' ? (
+        <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">加载中…</div>
+      ) : auth === 'login' ? (
+        <LoginPage onSuccess={() => setAuth('ready')} onOpenLegal={setLegalDoc} />
+      ) : (
+        <MainApp
+          authEnabled={authEnabled}
+          onLoggedOut={() => setAuth('login')}
+          onOpenLegal={setLegalDoc}
+        />
+      )}
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
+    </ErrorBoundary>
+  );
+};
+
+const MainApp: React.FC<{
+  authEnabled: boolean;
+  onLoggedOut: () => void;
+  onOpenLegal: (doc: LegalDoc) => void;
+}> = ({ authEnabled, onLoggedOut, onOpenLegal }) => {
   const [tab, setTab] = useState<Tab>('list');
   const [items, setItems] = useState<MistakeRecord[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reviewItems, setReviewItems] = useState<MistakeRecord[] | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<MistakeRecord | null>(null);
   const [stats, setStats] = useState<StatsData | null>(null);
   const [aiConfig, setAiConfig] = useState<PublicAIConfig | null>(null);
@@ -40,6 +93,7 @@ export const App: React.FC = () => {
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -59,14 +113,69 @@ export const App: React.FC = () => {
         subject: selectedSubject,
         mastery: selectedMastery,
         q: searchQuery,
+        limit: PAGE_SIZE,
       });
       setItems(res.items);
+      setTotal(res.total);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '加载错题失败');
     } finally {
       setLoading(false);
     }
   }, [selectedSubject, selectedMastery, searchQuery, showToast]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await fetchMistakes({
+        subject: selectedSubject,
+        mastery: selectedMastery,
+        q: searchQuery,
+        limit: PAGE_SIZE,
+        offset: items.length,
+      });
+      setItems((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...res.items.filter((m) => !seen.has(m.id))];
+      });
+      setTotal(res.total);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '加载失败');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // 复习队列独立于列表筛选/分页：优先取未掌握的错题
+  const loadReview = useCallback(async () => {
+    setReviewItems(null);
+    try {
+      const [todo, reviewing] = await Promise.all([
+        fetchMistakes({ mastery: 'todo', limit: 200 }),
+        fetchMistakes({ mastery: 'reviewing', limit: 200 }),
+      ]);
+      const queue = [...todo.items, ...reviewing.items];
+      setReviewItems(queue.length > 0 ? queue : (await fetchMistakes({ limit: 200 })).items);
+    } catch (err) {
+      setReviewItems([]);
+      showToast(err instanceof Error ? err.message : '加载复习题失败');
+    }
+  }, [showToast]);
+
+  const openTab = (next: Tab) => {
+    setSelectedRecord(null);
+    setTab(next);
+    if (next === 'analytics') loadStats();
+    if (next === 'review') loadReview();
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } finally {
+      onLoggedOut();
+    }
+  };
 
   const loadStats = useCallback(async () => {
     try {
@@ -97,6 +206,7 @@ export const App: React.FC = () => {
 
   const handleCreated = (record: MistakeRecord, notice?: string) => {
     setItems((prev) => [record, ...prev]);
+    setTotal((t) => t + 1);
     setSelectedRecord(record);
     setTab('list');
     loadStats();
@@ -105,6 +215,7 @@ export const App: React.FC = () => {
 
   const handleUpdated = (record: MistakeRecord, notice?: string) => {
     setItems((prev) => prev.map((it) => (it.id === record.id ? record : it)));
+    setReviewItems((prev) => prev?.map((it) => (it.id === record.id ? record : it)) ?? prev);
     setSelectedRecord((cur) => (cur?.id === record.id ? record : cur));
     loadStats();
     if (notice) showToast(notice);
@@ -114,6 +225,7 @@ export const App: React.FC = () => {
     try {
       await deleteMistake(id);
       setItems((prev) => prev.filter((it) => it.id !== id));
+      setTotal((t) => Math.max(0, t - 1));
       setSelectedRecord(null);
       loadStats();
       showToast('已删除该错题');
@@ -161,11 +273,7 @@ export const App: React.FC = () => {
                 <button
                   key={nav.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedRecord(null);
-                    setTab(nav.id);
-                    if (nav.id === 'analytics') loadStats();
-                  }}
+                  onClick={() => openTab(nav.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                     active
                       ? 'bg-white text-blue-700 shadow-2xs'
@@ -183,8 +291,8 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => exportBackup()}
-              title="导出 JSON 备份"
+              onClick={() => setBackupOpen(true)}
+              title="备份与恢复"
               className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 sm:inline-flex"
             >
               <Download className="h-3.5 w-3.5" />
@@ -203,9 +311,21 @@ export const App: React.FC = () => {
               />
               <Settings className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {aiConfig?.hasApiKey ? 'AI 已接入' : 'AI 设置'}
+                {aiConfig?.hasApiKey ? 'AI 已接入' : IS_STATIC_MODE ? '演示版' : 'AI 状态'}
               </span>
             </button>
+
+            {authEnabled && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="退出登录"
+                aria-label="退出登录"
+                className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 hover:bg-slate-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -231,11 +351,7 @@ export const App: React.FC = () => {
               <button
                 key={nav.id}
                 type="button"
-                onClick={() => {
-                  setSelectedRecord(null);
-                  setTab(nav.id);
-                  if (nav.id === 'analytics') loadStats();
-                }}
+                onClick={() => openTab(nav.id)}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium ${
                   active ? 'bg-blue-50 text-blue-700' : 'text-slate-500'
                 }`}
@@ -273,11 +389,11 @@ export const App: React.FC = () => {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         ) : tab === 'review' ? (
-          <ReviewMode
-            items={items}
-            onUpdated={handleUpdated}
-            onExit={() => setTab('list')}
-          />
+          reviewItems === null ? (
+            <div className="py-16 text-center text-sm text-slate-400">正在准备复习题…</div>
+          ) : (
+            <ReviewMode items={reviewItems} onUpdated={handleUpdated} onExit={() => openTab('list')} />
+          )
         ) : tab === 'analytics' ? (
           <AnalyticsView
             stats={stats}
@@ -285,12 +401,15 @@ export const App: React.FC = () => {
               setSelectedSubject(subject);
               setTab('list');
             }}
-            onStartReview={() => setTab('review')}
+            onStartReview={() => openTab('review')}
           />
         ) : (
           <MistakeList
             items={items}
+            total={total}
             loading={loading}
+            loadingMore={loadingMore}
+            onLoadMore={loadMore}
             selectedSubject={selectedSubject}
             selectedMastery={selectedMastery}
             searchQuery={searchQuery}
@@ -319,11 +438,29 @@ export const App: React.FC = () => {
         open={settingsOpen}
         config={aiConfig}
         onClose={() => setSettingsOpen(false)}
-        onSaved={(cfg) => {
-          setAiConfig(cfg);
-          showToast(cfg.hasApiKey ? `已保存 AI 配置（${cfg.model}）` : '已切回演示模式');
+        onRefresh={loadConfig}
+      />
+
+      <BackupModal
+        open={backupOpen}
+        onClose={() => setBackupOpen(false)}
+        onImported={(count) => {
+          showToast(`已恢复 ${count} 道错题`);
+          loadList();
+          loadStats();
         }}
       />
+
+      <footer className="no-print mx-auto max-w-6xl px-4 pb-8 text-center text-[11px] text-slate-400">
+        AI 解析仅供学习参考 ·{' '}
+        <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-slate-600">
+          用户协议
+        </button>{' '}
+        ·{' '}
+        <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-slate-600">
+          隐私政策
+        </button>
+      </footer>
     </div>
   );
 };
