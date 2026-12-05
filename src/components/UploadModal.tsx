@@ -110,7 +110,37 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     });
   };
 
-  const startCamera = async () => {
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile|MicroMessenger/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    if (!cameraOpen || !streamRef.current || !videoRef.current) return;
+    const video = videoRef.current;
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('webkit-playsinline', 'true');
+    video.muted = true;
+    video.srcObject = streamRef.current;
+
+    const tryPlay = () => {
+      video.play().catch(() => {
+        setCameraError('浏览器阻止了实时画面播放，请点击下方「改用系统相机」。');
+      });
+    };
+
+    if (video.readyState >= 1) {
+      tryPlay();
+    } else {
+      video.onloadedmetadata = tryPlay;
+    }
+
+    return () => {
+      video.onloadedmetadata = null;
+      video.srcObject = null;
+    };
+  }, [cameraOpen]);
+
+  const startWebCamera = async () => {
     setCameraError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       mobileCameraInputRef.current?.click();
@@ -118,29 +148,38 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 } },
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
         audio: false,
       });
       streamRef.current = stream;
       setCameraOpen(true);
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      });
     } catch {
-      setCameraError('无法直接打开摄像头（可能未授权或设备无摄像头），你也可以点击下方直接选择照片。');
+      setCameraError('无法打开网页摄像头，已为你切换系统相机/相册。');
       mobileCameraInputRef.current?.click();
     }
   };
 
+  const startCamera = () => {
+    if (isMobile) {
+      mobileCameraInputRef.current?.click();
+      return;
+    }
+    void startWebCamera();
+  };
+
   const capturePhoto = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('摄像头画面尚未就绪，可稍等 1 秒重试或点击「改用系统相机」。');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -262,7 +301,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 muted
                 className="max-h-72 w-full object-contain"
               />
-              <div className="flex items-center justify-center gap-3 bg-slate-900 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 bg-slate-900 px-4 py-3">
                 <button
                   type="button"
                   onClick={capturePhoto}
@@ -273,8 +312,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    stopCamera();
+                    mobileCameraInputRef.current?.click();
+                  }}
+                  className="rounded-full bg-slate-700 px-4 py-2 text-xs text-slate-100 hover:bg-slate-600"
+                >
+                  改用系统相机
+                </button>
+                <button
+                  type="button"
                   onClick={stopCamera}
-                  className="rounded-full bg-slate-700 px-4 py-2 text-sm text-slate-200 hover:bg-slate-600"
+                  className="rounded-full bg-slate-800 px-4 py-2 text-xs text-slate-300 hover:bg-slate-700"
                 >
                   取消
                 </button>
