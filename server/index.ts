@@ -41,6 +41,33 @@ const upload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+interface AnalyzeJob {
+  status: 'running' | 'done' | 'error';
+  record?: MistakeRecord;
+  notice?: string;
+  error?: string;
+  createdAt: number;
+}
+
+const analyzeJobs = new Map<string, AnalyzeJob>();
+
+function pruneJobs() {
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  for (const [id, job] of analyzeJobs.entries()) {
+    if (job.createdAt < cutoff) analyzeJobs.delete(id);
+  }
+}
+
+app.get('/api/jobs/:id', (req, res) => {
+  pruneJobs();
+  const job = analyzeJobs.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: '解析任务已过期或不存在，请重试' });
+    return;
+  }
+  res.json(job);
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
@@ -105,41 +132,71 @@ app.post('/api/mistakes/analyze', upload.single('image'), async (req, res) => {
     }
 
     const config = loadAIConfig();
-    const result = await analyzeMistakeWithAI(
-      {
-        imagePath: file ? file.path : null,
-        imageMimeType: file ? file.mimetype : null,
-        questionText,
-        studentAnswer,
-        subjectHint,
-        gradeHint,
-      },
-      config
-    );
+    const runAnalyze = async () => {
+      const result = await analyzeMistakeWithAI(
+        {
+          imagePath: file ? file.path : null,
+          imageMimeType: file ? file.mimetype : null,
+          questionText,
+          studentAnswer,
+          subjectHint,
+          gradeHint,
+        },
+        config
+      );
 
-    const now = new Date();
-    const nextReview = new Date(now.getTime() + 24 * 3600 * 1000).toISOString();
+      const now = new Date();
+      const nextReview = new Date(now.getTime() + 24 * 3600 * 1000).toISOString();
 
-    const record: MistakeRecord = {
-      id: `m-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-      subject: result.subject,
-      grade: result.grade,
-      imageUrl: file ? `/uploads/${file.filename}` : null,
-      questionText: result.questionText,
-      studentAnswer: result.studentAnswer,
-      correctAnswer: result.correctAnswer,
-      mastery: 'todo',
-      reviewCount: 0,
-      nextReviewAt: nextReview,
-      notes,
-      analysisSource: result.analysisSource,
-      analysis: result.analysis,
+      const record: MistakeRecord = {
+        id: `m-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+        subject: result.subject,
+        grade: result.grade,
+        imageUrl: file ? `/uploads/${file.filename}` : null,
+        questionText: result.questionText,
+        studentAnswer: result.studentAnswer,
+        correctAnswer: result.correctAnswer,
+        mastery: 'todo',
+        reviewCount: 0,
+        nextReviewAt: nextReview,
+        notes,
+        analysisSource: result.analysisSource,
+        analysis: result.analysis,
+      };
+
+      createMistake(record);
+      return { record, notice: result.notice };
     };
 
-    createMistake(record);
-    res.status(201).json({ record, notice: result.notice });
+    if (req.query.async === '1') {
+      pruneJobs();
+      const jobId = `job-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      analyzeJobs.set(jobId, { status: 'running', createdAt: Date.now() });
+      runAnalyze()
+        .then(({ record, notice }) => {
+          analyzeJobs.set(jobId, {
+            status: 'done',
+            record,
+            notice,
+            createdAt: Date.now(),
+          });
+        })
+        .catch((err) => {
+          console.error('Async analyze error:', err);
+          analyzeJobs.set(jobId, {
+            status: 'error',
+            error: err instanceof Error ? err.message : '分析错题失败，请稍后重试',
+            createdAt: Date.now(),
+          });
+        });
+      res.status(202).json({ jobId });
+      return;
+    }
+
+    const { record, notice } = await runAnalyze();
+    res.status(201).json({ record, notice });
   } catch (err) {
     console.error('Analyze error:', err);
     res.status(500).json({
@@ -162,28 +219,58 @@ app.post('/api/mistakes/:id/reanalyze', async (req, res) => {
         : null;
 
     const config = loadAIConfig();
-    const result = await analyzeMistakeWithAI(
-      {
-        imagePath,
-        questionText: existing.questionText,
-        studentAnswer: existing.studentAnswer,
-        subjectHint: existing.subject,
-        gradeHint: existing.grade,
-      },
-      config
-    );
+    const runReanalyze = async () => {
+      const result = await analyzeMistakeWithAI(
+        {
+          imagePath,
+          questionText: existing.questionText,
+          studentAnswer: existing.studentAnswer,
+          subjectHint: existing.subject,
+          gradeHint: existing.grade,
+        },
+        config
+      );
 
-    const updated = updateMistake(existing.id, {
-      subject: result.subject,
-      grade: result.grade,
-      questionText: result.questionText,
-      studentAnswer: result.studentAnswer,
-      correctAnswer: result.correctAnswer,
-      analysisSource: result.analysisSource,
-      analysis: result.analysis,
-    });
+      const updated = updateMistake(existing.id, {
+        subject: result.subject,
+        grade: result.grade,
+        questionText: result.questionText,
+        studentAnswer: result.studentAnswer,
+        correctAnswer: result.correctAnswer,
+        analysisSource: result.analysisSource,
+        analysis: result.analysis,
+      });
+      if (!updated) throw new Error('保存解析结果失败');
+      return { record: updated, notice: result.notice };
+    };
 
-    res.json({ record: updated, notice: result.notice });
+    if (req.query.async === '1') {
+      pruneJobs();
+      const jobId = `job-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      analyzeJobs.set(jobId, { status: 'running', createdAt: Date.now() });
+      runReanalyze()
+        .then(({ record, notice }) => {
+          analyzeJobs.set(jobId, {
+            status: 'done',
+            record,
+            notice,
+            createdAt: Date.now(),
+          });
+        })
+        .catch((err) => {
+          console.error('Async reanalyze error:', err);
+          analyzeJobs.set(jobId, {
+            status: 'error',
+            error: err instanceof Error ? err.message : '重新分析失败',
+            createdAt: Date.now(),
+          });
+        });
+      res.status(202).json({ jobId });
+      return;
+    }
+
+    const { record, notice } = await runReanalyze();
+    res.json({ record, notice });
   } catch (err) {
     console.error('Reanalyze error:', err);
     res.status(500).json({

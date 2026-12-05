@@ -642,24 +642,75 @@ async function runBrowserAI(params: {
     if (params.imageDataUrl) {
       userContent.push({ type: 'image_url', image_url: { url: params.imageDataUrl } });
     }
-    const resp = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({
-        model: cfg.model,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userContent },
-        ],
-      }),
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({
+          model: cfg.model,
+          temperature: 0.3,
+          stream: true,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: userContent },
+          ],
+        }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/load failed|failed to fetch|networkerror|network request failed/i.test(msg)) {
+        throw new Error('直连 AI 接口网络中断（可能是手机信号波动或接口超时），请检查网络后重试');
+      }
+      throw err;
+    }
     if (!resp.ok) {
       const err = await resp.text().catch(() => '');
       throw new Error(`AI 接口调用失败 (${resp.status}): ${err.slice(0, 260)}`);
     }
-    const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    text = data?.choices?.[0]?.message?.content || '';
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (contentType.includes('text/event-stream') && resp.body) {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      const chunks: string[] = [];
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+              };
+              const piece =
+                parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? '';
+              if (piece) chunks.push(piece);
+            } catch {
+              // ignore partial/keep-alive frames
+            }
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/load failed|network/i.test(msg) && chunks.length === 0) {
+          throw new Error('AI 解析响应中途断开，请稍后重试');
+        }
+        if (chunks.length === 0) throw err;
+      }
+      text = chunks.join('');
+    } else {
+      const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      text = data?.choices?.[0]?.message?.content || '';
+    }
   }
 
   const raw = extractJson(text);

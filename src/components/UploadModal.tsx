@@ -22,6 +22,93 @@ interface UploadModalProps {
 
 const GRADES = ['小学', '初一', '初二', '初三', '高一', '高二', '高三', '大学/其他'];
 
+async function compressImageFile(file: File, maxSide = 1280, quality = 0.8): Promise<File> {
+  try {
+    let source: CanvasImageSource;
+    let width = 0;
+    let height = 0;
+    let cleanup: () => void = () => {};
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(file);
+        source = bitmap;
+        width = bitmap.width;
+        height = bitmap.height;
+        cleanup = () => bitmap.close();
+      } catch {
+        const url = URL.createObjectURL(file);
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('decode failed'));
+          el.src = url;
+        });
+        source = img;
+        width = img.naturalWidth || img.width;
+        height = img.naturalHeight || img.height;
+        cleanup = () => URL.revokeObjectURL(url);
+      }
+    } else {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('decode failed'));
+        el.src = url;
+      });
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+      cleanup = () => URL.revokeObjectURL(url);
+    }
+
+    try {
+      if (!width || !height) throw new Error('empty dimensions');
+      if (width > maxSide || height > maxSide) {
+        const scale = maxSide / Math.max(width, height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no canvas context');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(source, 0, 0, width, height);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', quality)
+      );
+      if (blob && blob.size > 0) {
+        const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+      }
+    } finally {
+      cleanup();
+    }
+  } catch {
+    // Fallback: materialize bytes into memory so iOS Safari does not drop camera temp files
+  }
+
+  try {
+    const buf = await file.arrayBuffer();
+    return new File([buf], file.name || `photo-${Date.now()}.jpg`, {
+      type: file.type || 'image/jpeg',
+    });
+  } catch {
+    return file;
+  }
+}
+
+function formatFileSize(bytes?: number): string {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const UploadModal: React.FC<UploadModalProps> = ({
   open,
   hasApiKey,
@@ -40,6 +127,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -88,18 +176,27 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     };
   }, [previewUrl]);
 
-  const selectFile = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      setError('请选择图片文件（PNG / JPG / WEBP）');
+  const selectFile = async (file: File) => {
+    const looksLikeImage =
+      file.type.startsWith('image/') ||
+      /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(file.name || '');
+    if (!looksLikeImage) {
+      setError('请选择图片文件（PNG / JPG / WEBP / HEIC）');
       return;
     }
     setError(null);
-    setImageFile(file);
-    setPreviewUrl((old) => {
-      if (old) URL.revokeObjectURL(old);
-      return URL.createObjectURL(file);
-    });
     stopCamera();
+    setCompressing(true);
+    try {
+      const optimized = await compressImageFile(file);
+      setImageFile(optimized);
+      setPreviewUrl((old) => {
+        if (old) URL.revokeObjectURL(old);
+        return URL.createObjectURL(optimized);
+      });
+    } finally {
+      setCompressing(false);
+    }
   };
 
   const clearImage = () => {
@@ -337,7 +434,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 className="mx-auto max-h-64 w-full object-contain"
               />
               <div className="flex items-center justify-between border-t border-slate-200 bg-white px-3 py-2 text-xs">
-                <span className="truncate text-slate-500">{imageFile?.name}</span>
+                <span className="truncate text-slate-500">
+                  {imageFile?.name}
+                  {imageFile?.size ? ` (${formatFileSize(imageFile.size)})` : ''}
+                </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -514,13 +614,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || compressing}
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-60"
             >
-              {submitting ? (
+              {compressing ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  AI 正在五维深度解析...
+                  正在压缩优化照片...
+                </>
+              ) : submitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  AI 正在六维深度解析（约 20–45 秒）...
                 </>
               ) : (
                 <>
