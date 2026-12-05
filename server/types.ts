@@ -26,6 +26,14 @@ export interface SimilarProblem {
   solution: string;
 }
 
+export interface RealExamProblem {
+  source: string;
+  difficulty: string;
+  question: string;
+  answer: string;
+  solution: string;
+}
+
 export interface MistakeAnalysis {
   whyWrong: {
     errorType: string;
@@ -46,6 +54,7 @@ export interface MistakeAnalysis {
     avoidanceTip: string;
   };
   similarProblems: SimilarProblem[];
+  realExamProblems?: RealExamProblem[];
 }
 
 export interface MistakeRecord {

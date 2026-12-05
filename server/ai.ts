@@ -83,6 +83,15 @@ const SYSTEM_PROMPT = `你是一位经验丰富的中国中小学/高中全科�
         "answer": "最终答案",
         "solution": "清晰的解析步骤"
       }
+    ],
+    "realExamProblems": [
+      {
+        "source": "例如：2024 某省中考真题改编 / 高考真题同源",
+        "difficulty": "基础 | 中等 | 拔高",
+        "question": "真题完整题干（支持 LaTeX）",
+        "answer": "标准最终答案",
+        "solution": "阅卷标准式的规范分步解析"
+      }
     ]
   }
 }
@@ -90,8 +99,9 @@ const SYSTEM_PROMPT = `你是一位经验丰富的中国中小学/高中全科�
 要求：
 1. relatedKnowledgePoints 提供 2~3 个高质量关联知识点。
 2. similarProblems 提供 2 道梯度合理、紧扣本题坑点的同类变式题。
-3. 所有数学、物理、化学公式统一使用标准 LaTeX 语法（$...$）。
-4. 语言亲切、直击要害，方便学生直接复习记忆。`;
+3. realExamProblems 必须严格提供 3 道与本题同考点、同考向的中考/高考/名校期中期末同类真题（或真题改编），按「基础」「中等」「拔高」梯度递增。
+4. 所有数学、物理、化学公式统一使用标准 LaTeX 语法（$...$）。
+5. 语言亲切、直击要害，方便学生直接复习记忆。`;
 
 function extractJsonObject(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
@@ -113,6 +123,7 @@ function normalizeAnalysis(raw: Record<string, unknown>, input: AnalyzeInput): A
 
   const relatedRaw = Array.isArray(a.relatedKnowledgePoints) ? a.relatedKnowledgePoints : [];
   const similarRaw = Array.isArray(a.similarProblems) ? a.similarProblems : [];
+  const realExamRaw = Array.isArray(a.realExamProblems) ? a.realExamProblems : [];
 
   return {
     subject: normalizeSubject(String(raw.subject || ''), input.subjectHint || '数学'),
@@ -153,6 +164,17 @@ function normalizeAnalysis(raw: Record<string, unknown>, input: AnalyzeInput): A
           title: String(obj.title || `同类变式题 ${i + 1}`),
           question: String(obj.question || ''),
           trapNote: String(obj.trapNote || '考查同一易错点'),
+          answer: String(obj.answer || ''),
+          solution: String(obj.solution || ''),
+        };
+      }),
+      realExamProblems: realExamRaw.slice(0, 3).map((item: unknown, i: number) => {
+        const obj = (item as Record<string, unknown>) || {};
+        const fallbackDiff = i === 0 ? '基础' : i === 1 ? '中等' : '拔高';
+        return {
+          source: String(obj.source || `同类真题演练 ${i + 1}`),
+          difficulty: String(obj.difficulty || fallbackDiff),
+          question: String(obj.question || ''),
           answer: String(obj.answer || ''),
           solution: String(obj.solution || ''),
         };

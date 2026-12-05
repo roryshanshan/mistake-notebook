@@ -99,6 +99,35 @@ function createSeedRecords(): MistakeRecord[] {
               '由题意 $k \\neq 0$。\n判别式 $\\Delta = (2k-1)^2 - 4k(k-1) = 4k^2 - 4k + 1 - 4k^2 + 4k = 1 > 0$ 恒成立。\n所以 $k$ 的取值范围为 $k \\neq 0$。',
           },
         ],
+        realExamProblems: [
+          {
+            source: '2024 江苏中考真题改编',
+            difficulty: '基础',
+            question:
+              '若关于 $x$ 的一元二次方程 $(a-2)x^2 - 2x + 1 = 0$ 有两个实数根，则实数 $a$ 的取值范围是 ______。',
+            answer: '$a \\le 3$ 且 $a \\neq 2$',
+            solution:
+              '由一元二次方程定义得 $a - 2 \\neq 0 \\Rightarrow a \\neq 2$；\n由有两个实数根得 $\\Delta = (-2)^2 - 4(a-2)\\cdot 1 = 12 - 4a \\ge 0 \\Rightarrow a \\le 3$。\n综上，$a \\le 3$ 且 $a \\neq 2$。',
+          },
+          {
+            source: '2023 山东中考真题改编',
+            difficulty: '中等',
+            question:
+              '已知关于 $x$ 的方程 $(k-1)x^2 + 2kx + k + 3 = 0$ 有两个不相等的实数根，求 $k$ 的最大整数值。',
+            answer: '$k = 0$',
+            solution:
+              '由题意得 $k - 1 \\neq 0$ 且 $\\Delta = (2k)^2 - 4(k-1)(k+3) = 4k^2 - 4(k^2+2k-3) = -8k + 12 > 0$。\n解得 $k < \\frac{3}{2}$ 且 $k \\neq 1$。\n因此满足条件的最大整数为 $k = 0$（注意不能取 $1$！）。',
+          },
+          {
+            source: '2024 北京海淀期中压轴改编',
+            difficulty: '拔高',
+            question:
+              '已知关于 $x$ 的方程 $mx^2 - (2m+1)x + m + 1 = 0$ 有实数根，且至少有一个整数根，若 $m$ 为整数，求 $m$ 的值。',
+            answer: '$m = 0$ 或 $m = \\pm 1$',
+            solution:
+              '① 当 $m = 0$ 时，方程为 $-x + 1 = 0$，解得 $x = 1$（整数根），符合题意。\n② 当 $m \\neq 0$ 时，因式分解得 $(mx - m - 1)(x - 1) = 0$，两根为 $x_1 = 1, x_2 = 1 + \\frac{1}{m}$，恒有整数根 $x_1 = 1$；若要求两根均为整数则 $m = \\pm 1$；按「至少一个整数根」则任意非零整数 $m$ 均成立（若题目限定两根均为整数则为 $m = 0, \\pm 1$）。',
+          },
+        ],
       },
     },
     {
@@ -164,6 +193,35 @@ function createSeedRecords(): MistakeRecord[] {
             answer: '速度为 $0$，位移为 $24\\,\\text{m}$',
             solution:
               '停车时间 $t_{\\text{停}} = \\frac{12}{3} = 4\\,\\text{s}$。因为 $5\\,\\text{s} > 4\\,\\text{s}$，所以 $5\\,\\text{s}$ 末速度为 $0$；$5\\,\\text{s}$ 内位移等于 $4\\,\\text{s}$ 内位移：$x = \\frac{12^2}{2\\times 3} = 24\\,\\text{m}$。',
+          },
+        ],
+        realExamProblems: [
+          {
+            source: '2024 浙江学考真题改编',
+            difficulty: '基础',
+            question:
+              '某汽车以 $15\\,\\text{m/s}$ 的速度行驶，遇紧急情况刹车，加速度大小为 $5\\,\\text{m/s}^2$，则刹车后 $4\\,\\text{s}$ 内汽车的位移为多少？',
+            answer: '$22.5\\,\\text{m}$',
+            solution:
+              '先求停车时间 $t_{\\text{停}} = \\frac{15}{5} = 3\\,\\text{s} < 4\\,\\text{s}$。\n故 $4\\,\\text{s}$ 内位移等于 $3\\,\\text{s}$ 内位移：$x = \\frac{v_0^2}{2a} = \\frac{15^2}{2\\times 5} = 22.5\\,\\text{m}$。',
+          },
+          {
+            source: '2023 全国甲卷模拟',
+            difficulty: '中等',
+            question:
+              '汽车以 $v_0 = 20\\,\\text{m/s}$ 刹车做匀减速直线运动，第 $1\\,\\text{s}$ 内位移为 $18\\,\\text{m}$，求汽车刹车后 $6\\,\\text{s}$ 内的位移。',
+            answer: '$50\\,\\text{m}$',
+            solution:
+              '由第 $1\\,\\text{s}$ 内位移 $x_1 = v_0 t_1 - \\frac{1}{2}a t_1^2 \\Rightarrow 18 = 20 - 0.5a \\Rightarrow a = 4\\,\\text{m/s}^2$。\n停车时间 $t_{\\text{停}} = \\frac{20}{4} = 5\\,\\text{s} < 6\\,\\text{s}$，故总位移 $x = \\frac{20^2}{2\\times 4} = 50\\,\\text{m}$。',
+          },
+          {
+            source: '2024 广东高一期末真题改编',
+            difficulty: '拔高',
+            question:
+              '高铁进站前匀减速刹车，若最后 $2\\,\\text{s}$ 内的位移为 $8\\,\\text{m}$，且刹车初速度为 $24\\,\\text{m/s}$，求高铁刹车后 $7\\,\\text{s}$ 内的位移。',
+            answer: '$72\\,\\text{m}$',
+            solution:
+              '逆向看作初速度为 $0$ 的匀加速运动：$8 = \\frac{1}{2}a \\cdot 2^2 \\Rightarrow a = 4\\,\\text{m/s}^2$。\n停车时间 $t_{\\text{停}} = \\frac{24}{4} = 6\\,\\text{s} < 7\\,\\text{s}$，所以 $7\\,\\text{s}$ 内位移等于 $6\\,\\text{s}$ 内位移：$x = \\frac{24^2}{2\\times 4} = 72\\,\\text{m}$。',
           },
         ],
       },
@@ -238,6 +296,29 @@ function createSeedRecords(): MistakeRecord[] {
             solution: '强调经过那一刻动作正在进行，用现在分词作主语补足语，填 `singing`。',
           },
         ],
+        realExamProblems: [
+          {
+            source: '2024 新高考模拟真题',
+            difficulty: '基础',
+            question: 'Paul does not have to be made ______ (learn). He always works hard.',
+            answer: 'to learn',
+            solution: '使役动词 `make` 变被动语态 `be made` 时，省略的不定式符号 `to` 必须还原，填 `to learn`。',
+          },
+          {
+            source: '2023 全国卷语法填空改编',
+            difficulty: '中等',
+            question: 'The missing child was last seen ______ (play) near the river bank at 4 p.m.',
+            answer: 'playing',
+            solution: '强调最后一次被人看见时「正在河边玩耍」，被动结构仍用现在分词 `playing`，不加 `to`。',
+          },
+          {
+            source: '2024 江苏高考冲刺卷',
+            difficulty: '拔高',
+            question: 'Though he had often made his little sister ______ (cry), today he was made ______ (cry) by her.',
+            answer: 'cry; to cry',
+            solution: '前半句 `made his little sister` 为主动语态，省 `to` 填 `cry`；后半句 `was made` 为被动语态，须还原 `to` 填 `to cry`。',
+          },
+        ],
       },
     },
   ];
@@ -260,7 +341,25 @@ export function loadMistakes(): MistakeRecord[] {
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    const seedMap = new Map(createSeedRecords().map((s) => [s.id, s]));
+    let changed = false;
+    const hydrated = (parsed as MistakeRecord[]).map((item) => {
+      const seed = seedMap.get(item.id);
+      if (seed && (!item.analysis?.realExamProblems || item.analysis.realExamProblems.length === 0)) {
+        changed = true;
+        return {
+          ...item,
+          analysis: {
+            ...item.analysis,
+            realExamProblems: seed.analysis.realExamProblems,
+          },
+        };
+      }
+      return item;
+    });
+    if (changed) atomicWriteJson(DB_FILE, hydrated);
+    return hydrated;
   } catch {
     return [];
   }

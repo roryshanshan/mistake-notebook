@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Award,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -48,6 +49,7 @@ export const MistakeDetail: React.FC<MistakeDetailProps> = ({
   const [savingNotes, setSavingNotes] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
   const [openSolutions, setOpenSolutions] = useState<Record<number, boolean>>({});
+  const [openRealExams, setOpenRealExams] = useState<Record<number, boolean>>({});
   const [zoomImage, setZoomImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -440,6 +442,131 @@ export const MistakeDetail: React.FC<MistakeDetailProps> = ({
             );
           })}
         </div>
+      </section>
+
+      {/* Dimension 6: Three Real Exam Problems */}
+      <section className="print-break-inside-avoid rounded-2xl border border-indigo-200/80 bg-white p-5 shadow-2xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
+              <Award className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">6. 同类真题演练 · 精选三道</h3>
+              <p className="text-xs text-slate-500">
+                按基础 → 中等 → 拔高梯度出题，限时独立完成后再对答案
+              </p>
+            </div>
+          </div>
+
+          {analysis.realExamProblems && analysis.realExamProblems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const allOpen = analysis.realExamProblems!.every((_, i) => openRealExams[i]);
+                const next: Record<number, boolean> = {};
+                analysis.realExamProblems!.forEach((_, i) => {
+                  next[i] = !allOpen;
+                });
+                setOpenRealExams(next);
+              }}
+              className="no-print rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+            >
+              {analysis.realExamProblems.every((_, i) => openRealExams[i])
+                ? '收起全部真题解析'
+                : '展开全部真题解析'}
+            </button>
+          )}
+        </div>
+
+        {!analysis.realExamProblems || analysis.realExamProblems.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 p-4 text-xs text-indigo-800">
+            <span>这道旧错题还没有生成 3 道同类真题，点击右侧按钮可立即由 AI 补全。</span>
+            <button
+              type="button"
+              onClick={handleReanalyze}
+              disabled={reanalyzing}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {reanalyzing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              立即生成 3 道同类真题
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {analysis.realExamProblems.map((exam, idx) => {
+              const isOpen = Boolean(openRealExams[idx]);
+              const diffStyle =
+                exam.difficulty.includes('拔高') || exam.difficulty.includes('难')
+                  ? 'bg-rose-100 text-rose-700'
+                  : exam.difficulty.includes('中')
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-emerald-100 text-emerald-700';
+
+              return (
+                <div
+                  key={idx}
+                  className="overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50/30"
+                >
+                  <div className="space-y-2 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
+                          {idx + 1}
+                        </span>
+                        <span className="text-sm font-bold text-indigo-950">{exam.source}</span>
+                      </div>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${diffStyle}`}>
+                        {exam.difficulty}
+                      </span>
+                    </div>
+
+                    <MathText text={exam.question} className="text-sm text-slate-800" />
+
+                    <div className="no-print pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenRealExams((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                      >
+                        {isOpen ? (
+                          <>
+                            <ChevronUp className="h-3.5 w-3.5" />
+                            收起真题答案与解析
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="h-3.5 w-3.5" />
+                            查看真题答案与解析
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="space-y-2 border-t border-indigo-100 bg-white p-4 text-sm">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-indigo-700">
+                        <CheckCircle2 className="h-4 w-4" />
+                        参考答案：
+                        <MathText inline text={exam.answer} className="text-indigo-950" />
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-3 text-slate-700">
+                        <MathText text={exam.solution} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Personal Notes */}
